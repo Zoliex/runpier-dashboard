@@ -11,12 +11,15 @@ import {
   Sparkles,
   Lock,
   Trash2,
+  Network,
+  LayoutGrid,
 } from 'lucide-react';
 import SystemPanels from './components/SystemPanels.jsx';
 import AppCard from './components/AppCard.jsx';
 import AppModal from './components/AppModal.jsx';
 import DiscoverModal from './components/DiscoverModal.jsx';
 import ProxyManagerModal from './components/ProxyManagerModal.jsx';
+import NetworkMindMap from './components/NetworkMindMap.jsx';
 import { resolveAppSecurity } from './utils/format.js';
 
 const M3_SEEDS = [
@@ -27,7 +30,35 @@ const M3_SEEDS = [
   { name: 'Framboise', hex: '#fb7185' },
 ];
 
+function RunpierBrandIcon() {
+  return (
+    <svg
+      width="36"
+      height="36"
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      style={{ flexShrink: 0 }}
+    >
+      <rect width="64" height="64" rx="14" style={{ fill: '#0F172A' }} />
+      <rect
+        x="2"
+        y="2"
+        width="60"
+        height="60"
+        rx="12"
+        style={{ fill: 'none', stroke: '#38BDF8', strokeOpacity: 0.35, strokeWidth: 2 }}
+      />
+      <rect x="14" y="14" width="15" height="15" rx="3.5" style={{ fill: '#38BDF8' }} />
+      <rect x="35" y="14" width="15" height="15" rx="3.5" style={{ fill: '#10B981' }} />
+      <rect x="14" y="35" width="15" height="15" rx="3.5" style={{ fill: '#818CF8' }} />
+      <circle cx="42.5" cy="42.5" r="7.5" style={{ fill: '#F43F5E' }} />
+    </svg>
+  );
+}
+
 export default function App() {
+  // viewMode: 'simple' | 'map' | 'full'
   const [viewMode, setViewMode] = useState('simple');
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('runpier-theme');
@@ -59,7 +90,6 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState('Toutes');
   const searchInputRef = useRef(null);
 
-  // Apply BeerCSS Material You mode & dynamic seed palette
   useEffect(() => {
     const mode = dark ? 'dark' : 'light';
     document.body.classList.remove('dark', 'light');
@@ -160,6 +190,23 @@ export default function App() {
     }
 
     await Promise.all([fetchOverview(), fetchDiscovery()]);
+  };
+
+  const handleQuickAddFromMap = async (item) => {
+    const existingHttpsPort = item.tailscaleProxy?.httpsPort || null;
+    const targetHttpsPort = existingHttpsPort || suggestedNextPort || 3700;
+    await handleSaveApp({
+      name: item.name,
+      description:
+        item.pageTitle && item.pageTitle !== item.name ? item.pageTitle : `Service ${item.source}`,
+      category: item.category || 'Services',
+      protocol: 'http',
+      port: item.port,
+      path: '/',
+      tailscaleHttpsPort: targetHttpsPort,
+      createTailscaleProxy: !existingHttpsPort,
+      icon: item.suggestedIcon || '',
+    });
   };
 
   const handleConfirmDelete = async () => {
@@ -264,10 +311,21 @@ export default function App() {
 
               <button
                 type="button"
+                className="small round transparent"
+                onClick={() => setViewMode('map')}
+                title="Visualiser la carte mentale du réseau"
+                style={{ margin: 0, height: '2.05rem', padding: '0 0.75rem' }}
+              >
+                <Network size={15} />
+                <span>Carte</span>
+              </button>
+
+              <button
+                type="button"
                 className="small round tonal"
                 onClick={() => setViewMode('full')}
                 title="Ouvrir l’interface complète (système, Tailscale, proxies HTTPS, ajout d’applis)"
-                style={{ margin: 0, height: '2.1rem', padding: '0 0.9rem' }}
+                style={{ margin: 0, height: '2.05rem', padding: '0 0.85rem' }}
               >
                 <SlidersHorizontal size={14} />
                 <span>Complet</span>
@@ -325,7 +383,7 @@ export default function App() {
           </>
         ) : (
           /* =========================================================
-             COMPLETE VIEW: FULL TELEMETRY, TAILSCALE PROXIES & ADMIN
+             COMPLETE VIEW & NETWORK MIND MAP VIEW
              ========================================================= */
           <div className="full-container">
             {/* Material You Top Navigation Card */}
@@ -333,18 +391,14 @@ export default function App() {
               <div className="m3-topbar">
                 {/* Brand & Theme Palette */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
-                  <img
-                    src="/favicon.svg"
-                    alt="Runpier"
-                    style={{ width: 38, height: 38, borderRadius: 12 }}
-                  />
+                  <RunpierBrandIcon />
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                       <strong style={{ fontSize: '1.08rem', letterSpacing: '-0.01em' }}>
                         Runpier
                       </strong>
                       <span className="chip small round" style={{ margin: 0, height: '1.5rem' }}>
-                        <Lock size={11} />
+                        <Lock size={12} />
                         <span className="tabular-nums">
                           {httpsAppsCount}/{apps.length} HTTPS
                         </span>
@@ -361,7 +415,7 @@ export default function App() {
                       display: 'flex',
                       alignItems: 'center',
                       gap: '0.35rem',
-                      paddingLeft: '0.5rem',
+                      paddingLeft: '0.4rem',
                     }}
                     title="Couleur dynamique Material You"
                   >
@@ -379,8 +433,18 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Actions */}
+                {/* Actions & View Switcher */}
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    className={`small round ${viewMode === 'map' ? 'fill' : 'tonal'}`}
+                    onClick={() => setViewMode(viewMode === 'map' ? 'full' : 'map')}
+                    style={{ margin: 0 }}
+                  >
+                    {viewMode === 'map' ? <LayoutGrid size={14} /> : <Network size={14} />}
+                    <span>{viewMode === 'map' ? 'Grille complète' : 'Carte réseau'}</span>
+                  </button>
+
                   <button
                     type="button"
                     className="small round tonal"
@@ -442,7 +506,7 @@ export default function App() {
                     title="Rafraîchir"
                     style={{ margin: 0 }}
                   >
-                    <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
+                    <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
                   </button>
 
                   <button
@@ -452,7 +516,7 @@ export default function App() {
                     title={dark ? 'Thème clair' : 'Thème sombre'}
                     style={{ margin: 0 }}
                   >
-                    {dark ? <Sun size={16} /> : <Moon size={16} />}
+                    {dark ? <Sun size={15} /> : <Moon size={15} />}
                   </button>
 
                   <button
@@ -469,69 +533,87 @@ export default function App() {
               </div>
             </header>
 
-            {/* RPi 4 & Tailscale Status Panels */}
-            <SystemPanels
-              system={system}
-              tailscale={tailscale}
-              onOpenProxyManager={() => setProxyModalOpen(true)}
-            />
-
-            {/* Search & Categories */}
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '0.75rem',
-              }}
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setActiveCategory(cat)}
-                    className={`chip round ${activeCategory === cat ? 'fill' : ''}`}
-                    style={{ margin: 0 }}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-
-              <div className="field round fill small prefix" style={{ margin: 0, minWidth: 230 }}>
-                <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Search size={15} />
-                </i>
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  placeholder="Filtrer les applis... (/)"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Complete App Cards Grid */}
-            <section className="m3-full-apps-grid">
-              {filteredApps.map((app) => (
-                <AppCard
-                  key={app.id}
-                  app={app}
-                  status={health[app.id]}
+            {viewMode === 'map' ? (
+              <NetworkMindMap
+                system={system}
+                tailscale={tailscale}
+                apps={apps}
+                health={health}
+                discovered={discovered}
+                onOpenProxyManager={() => setProxyModalOpen(true)}
+                onQuickAddDiscovered={handleQuickAddFromMap}
+                onEditApp={(target) => {
+                  setEditingApp(target);
+                  setAppModalOpen(true);
+                }}
+              />
+            ) : (
+              <>
+                {/* RPi 4 & Tailscale Status Panels */}
+                <SystemPanels
+                  system={system}
                   tailscale={tailscale}
-                  variant="full"
-                  onEdit={(target) => {
-                    setEditingApp(target);
-                    setAppModalOpen(true);
-                  }}
-                  onDelete={(target) => setDeletingApp(target)}
-                  onRequestProxy={() => setProxyModalOpen(true)}
+                  onOpenProxyManager={() => setProxyModalOpen(true)}
                 />
-              ))}
-            </section>
+
+                {/* Search & Categories */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setActiveCategory(cat)}
+                        className={`chip round ${activeCategory === cat ? 'fill' : ''}`}
+                        style={{ margin: 0 }}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="field round fill small prefix" style={{ margin: 0, minWidth: 230 }}>
+                    <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Search size={15} />
+                    </i>
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      placeholder="Filtrer les applis... (/)"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* Complete App Cards Grid */}
+                <section className="m3-full-apps-grid">
+                  {filteredApps.map((app) => (
+                    <AppCard
+                      key={app.id}
+                      app={app}
+                      status={health[app.id]}
+                      tailscale={tailscale}
+                      variant="full"
+                      onEdit={(target) => {
+                        setEditingApp(target);
+                        setAppModalOpen(true);
+                      }}
+                      onDelete={(target) => setDeletingApp(target)}
+                      onRequestProxy={() => setProxyModalOpen(true)}
+                    />
+                  ))}
+                </section>
+              </>
+            )}
           </div>
         )}
       </div>
