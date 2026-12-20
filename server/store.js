@@ -38,7 +38,12 @@ function saveStore(data) {
   writeChain = writeChain.then(async () => {
     await ensureStoreFile();
     const tmp = `${APPS_FILE}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+    await fs.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    try {
+      await fs.chmod(tmp, 0o600);
+    } catch {
+      // Windows chmod no-op
+    }
     await fs.rename(tmp, APPS_FILE);
   });
   return writeChain;

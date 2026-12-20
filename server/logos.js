@@ -316,11 +316,44 @@ function guessMimeFromUrlOrType(contentType, urlStr, buf) {
   return null;
 }
 
-export async function extractFaviconData({ port, protocol = 'http', path = '/', url }) {
-  let targetUrl = url;
-  if (!targetUrl && port) {
+function isSafeExternalHttpsUrl(urlStr) {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'https:') return false;
+    const h = parsed.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h.endsWith('.local') ||
+      h.startsWith('127.') ||
+      h.startsWith('10.') ||
+      h.startsWith('192.168.') ||
+      h.startsWith('169.254.') ||
+      h === '0.0.0.0' ||
+      h === '[::1]' ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function extractFaviconData({ port, protocol = 'http', path = '/', url, selfPort = 3080 }) {
+  let targetUrl = '';
+  if (url) {
+    if (!isSafeExternalHttpsUrl(url)) {
+      return null;
+    }
+    targetUrl = url;
+  } else if (port) {
+    const numPort = Number(port);
+    if (!Number.isInteger(numPort) || numPort < 1 || numPort > 65535 || numPort === Number(selfPort)) {
+      return null;
+    }
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
-    targetUrl = `${protocol === 'https' ? 'https' : 'http'}://127.0.0.1:${port}${cleanPath}`;
+    targetUrl = `${protocol === 'https' ? 'https' : 'http'}://127.0.0.1:${numPort}${cleanPath}`;
   }
   if (!targetUrl) {
     return null;

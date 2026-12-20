@@ -1,20 +1,22 @@
 # Runpier Dashboard
 
-Portail **Material You** (BeerCSS + Material Dynamic Colors) tout-HTTPS pour **Raspberry Pi 4**, propulsé par **Tailscale Serve**.
+Portail et centre de contrôle sécurisé **100 % HTTPS** pour **Raspberry Pi 4**, propulsé par **Vite + React + Tailwind v4**, **Express** et **Tailscale Serve**.
 
-## Philosophie & Fonctionnalités
+## Fonctionnalités principales
 
-- **Deux vues complémentaires** :
-  - **Vue simple (par défaut)** : uniquement vos applications centrées sur un dégradé atmosphérique Material You avec texture de bruit (grain SVG), sans encombrement visuel.
-  - **Vue complète (à la demande)** : télémétrie matérielle du RPi 4 (CPU, température, RAM, stockage, uptime), état du réseau Tailscale, palette dynamique Material You, détection des services actifs et gestion des proxies HTTPS.
-- **Politique 100 % HTTPS & Gestionnaire Tailscale Serve** :
-  - Le dashboard écoute uniquement en local (`127.0.0.1:3080`) derrière le proxy TLS Tailscale Serve (`https://<votre-noeud>.ts.net`).
-  - Chaque application utilise automatiquement son proxy HTTPS Tailscale Serve lorsqu'il existe.
-  - Toute application dépourvue de HTTPS est automatiquement désactivée/verrouillée tant qu'un proxy HTTPS ne lui est pas associé.
-  - **Interface dédiée aux proxies HTTPS** : création, modification et suppression en direct des routes `tailscale serve` depuis la vue complète.
-- **Recherche de logos via API & Auto-découverte** :
-  - Recherche instantanée dans `selfh.st/icons` et `Iconify` + extraction du favicon local.
-  - Scan des ports TCP, conteneurs Docker et processus PM2 non enregistrés avec ajout + création de proxy HTTPS en un clic.
+- **Authentification & Sécurité durcie** :
+  - Page de connexion obligatoire (avec initialisation sécurisée du compte administrateur au premier lancement).
+  - Hachage de mot de passe **Scrypt** (`N=16384, r=8, p=1`, sel CSPRNG 256 bits, comparaison à temps constant `timingSafeEqual` anti-énumération).
+  - Sessions serveur hachées en **SHA-256** (`0600`), cookie `HttpOnly; SameSite=Strict; Secure`, protection anti-CSRF (`X-Requested-With` + vérification `Origin`/`Sec-Fetch-Site`), verrouillage anti-bruteforce (5 essais / 15 min) et `Content-Security-Policy` stricte.
+- **Deux modes d’interface** :
+  - **Vue simple (par défaut)** : uniquement vos applications centrées sur un dégradé atmosphérique avec grain de bruit, et barre flottante discrète.
+  - **Mode complet avec Sidebar latérale à 6 onglets** et bandeau supérieur épuré avec **Popover** de thème (Clair/Sombre + couleurs d’accentuation) :
+    1. **Applications** : télémétrie RPi 4, statut Tailscale, ajout/édition/suppression, recherche de logos par API (`selfh.st` & `Iconify` + favicon local) et détection automatique des ports actifs.
+    2. **Carte Réseau** : carte mentale interactive (pan/zoom, flux animés, inspecteur de nœuds) reliant appareils Tailnet, LAN, RPi 4, passerelle TLS et services.
+    3. **Conteneurs Docker** : liste complète, état, ports, projets Compose, actions **Démarrer / Redémarrer / Arrêter** et visionneuse de **Logs**.
+    4. **Processus PM2** : supervision CPU / RAM / Uptime / Redémarrages des applications Node.js, actions **Démarrer / Redémarrer / Arrêter** et **Logs**.
+    5. **Proxies HTTPS** : création, édition et suppression en direct des routes `tailscale serve` TLS (les applications sans HTTPS sont automatiquement verrouillées).
+    6. **Système & Sécurité** : vérification et **mise à jour APT du Raspberry Pi en 1 clic** avec console temps réel, **Audit de sécurité en direct** (`/100`), modification du mot de passe et révocation des sessions.
 
 ## Développement local
 

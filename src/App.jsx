@@ -1,73 +1,55 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ui } from 'beercss';
 import {
   Plus,
   Radar,
   RefreshCw,
   Search,
-  Sun,
-  Moon,
   SlidersHorizontal,
-  Sparkles,
   Lock,
   Trash2,
   Network,
-  LayoutGrid,
+  Menu,
+  LogOut,
+  Cpu,
+  Thermometer,
 } from 'lucide-react';
+import { apiFetch, setUnauthorizedHandler } from './utils/api.js';
+import { resolveAppSecurity } from './utils/format.js';
+import LoginScreen from './components/LoginScreen.jsx';
+import ThemePopover from './components/ThemePopover.jsx';
+import Sidebar, { COMPLEX_TABS } from './components/Sidebar.jsx';
 import SystemPanels from './components/SystemPanels.jsx';
 import AppCard from './components/AppCard.jsx';
 import AppModal from './components/AppModal.jsx';
 import DiscoverModal from './components/DiscoverModal.jsx';
-import ProxyManagerModal from './components/ProxyManagerModal.jsx';
 import NetworkMindMap from './components/NetworkMindMap.jsx';
-import { resolveAppSecurity } from './utils/format.js';
-
-const M3_SEEDS = [
-  { name: 'Océan', hex: '#38bdf8' },
-  { name: 'Lavande', hex: '#a78bfa' },
-  { name: 'Émeraude', hex: '#34d399' },
-  { name: 'Ambre', hex: '#fb923c' },
-  { name: 'Framboise', hex: '#fb7185' },
-];
-
-function RunpierBrandIcon() {
-  return (
-    <svg
-      width="36"
-      height="36"
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      style={{ flexShrink: 0 }}
-    >
-      <rect width="64" height="64" rx="14" style={{ fill: '#0F172A' }} />
-      <rect
-        x="2"
-        y="2"
-        width="60"
-        height="60"
-        rx="12"
-        style={{ fill: 'none', stroke: '#38BDF8', strokeOpacity: 0.35, strokeWidth: 2 }}
-      />
-      <rect x="14" y="14" width="15" height="15" rx="3.5" style={{ fill: '#38BDF8' }} />
-      <rect x="35" y="14" width="15" height="15" rx="3.5" style={{ fill: '#10B981' }} />
-      <rect x="14" y="35" width="15" height="15" rx="3.5" style={{ fill: '#818CF8' }} />
-      <circle cx="42.5" cy="42.5" r="7.5" style={{ fill: '#F43F5E' }} />
-    </svg>
-  );
-}
+import DockerTab from './components/DockerTab.jsx';
+import Pm2Tab from './components/Pm2Tab.jsx';
+import ProxiesTab from './components/ProxiesTab.jsx';
+import SystemSecurityTab from './components/SystemSecurityTab.jsx';
 
 export default function App() {
-  // viewMode: 'simple' | 'map' | 'full'
-  const [viewMode, setViewMode] = useState('simple');
+  // Theme & Accent
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('runpier-theme');
     return saved ? saved === 'dark' : true;
   });
-  const [seedColor, setSeedColor] = useState(() => {
-    return localStorage.getItem('runpier-m3-seed') || '#38bdf8';
+  const [accent, setAccent] = useState(() => {
+    return localStorage.getItem('runpier-accent') || 'ocean';
   });
 
+  // Auth State
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authInitialized, setAuthInitialized] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [username, setUsername] = useState('');
+
+  // Mode & Sidebar Tab State
+  const [viewMode, setViewMode] = useState('simple'); // 'simple' | 'complex'
+  const [activeTab, setActiveTab] = useState('apps'); // 'apps' | 'network' | 'docker' | 'pm2' | 'proxies' | 'system'
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Core Data State
   const [apps, setApps] = useState([]);
   const [health, setHealth] = useState({});
   const [system, setSystem] = useState(null);
@@ -76,66 +58,70 @@ export default function App() {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Tab Badges
+  const [dockerRunningCount, setDockerRunningCount] = useState(null);
+  const [pm2OnlineCount, setPm2OnlineCount] = useState(null);
+  const [pendingUpdatesCount, setPendingUpdatesCount] = useState(0);
+  const [hasSecurityUpdates, setHasSecurityUpdates] = useState(false);
+
   // Modals
   const [discovered, setDiscovered] = useState([]);
   const [loadingDiscover, setLoadingDiscover] = useState(false);
   const [discoverModalOpen, setDiscoverModalOpen] = useState(false);
-  const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [appModalOpen, setAppModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState(null);
   const [deletingApp, setDeletingApp] = useState(null);
 
-  // Filter & Search (Full mode)
+  // Filter & Search
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('Toutes');
   const searchInputRef = useRef(null);
 
+  // Apply Dark Mode & CSS Accent Attribute
   useEffect(() => {
-    const mode = dark ? 'dark' : 'light';
-    document.body.classList.remove('dark', 'light');
-    document.body.classList.add(mode);
-    localStorage.setItem('runpier-theme', mode);
-    try {
-      ui('mode', mode);
-    } catch {
-      // ignore
+    const root = document.documentElement;
+    if (dark) {
+      root.classList.add('dark');
+      localStorage.setItem('runpier-theme', 'dark');
+    } else {
+      root.classList.remove('dark');
+      localStorage.setItem('runpier-theme', 'light');
     }
   }, [dark]);
 
   useEffect(() => {
-    localStorage.setItem('runpier-m3-seed', seedColor);
-    try {
-      ui('theme', seedColor);
-    } catch {
-      // ignore
-    }
-  }, [seedColor, dark]);
+    document.documentElement.setAttribute('data-accent', accent);
+    localStorage.setItem('runpier-accent', accent);
+  }, [accent]);
 
+  // Register global 401 listener
   useEffect(() => {
-    const onKey = (e) => {
-      if (
-        viewMode === 'full' &&
-        e.key === '/' &&
-        !appModalOpen &&
-        !discoverModalOpen &&
-        !proxyModalOpen &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
-        e.preventDefault();
-        searchInputRef.current?.focus();
+    setUnauthorizedHandler(() => {
+      setAuthenticated(false);
+      setUsername('');
+    });
+  }, []);
+
+  // Check initial authentication session
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await apiFetch('/api/auth/status');
+        setAuthInitialized(Boolean(res.initialized));
+        setAuthenticated(Boolean(res.authenticated));
+        setUsername(res.username || '');
+      } catch {
+        setAuthenticated(false);
+      } finally {
+        setAuthChecking(false);
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [viewMode, appModalOpen, discoverModalOpen, proxyModalOpen]);
+    })();
+  }, []);
 
   const fetchOverview = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     try {
-      const res = await fetch('/api/overview');
-      if (!res.ok) throw new Error('Erreur réseau');
-      const data = await res.json();
+      const data = await apiFetch('/api/overview');
       setApps(Array.isArray(data.apps) ? data.apps : []);
       setHealth(data.health || {});
       setSystem(data.system || null);
@@ -144,7 +130,7 @@ export default function App() {
         setSuggestedNextPort(data.suggestedNextHttpsPort);
       }
     } catch {
-      // keep previous state
+      // ignore transient error
     } finally {
       setLoadingOverview(false);
       if (isManual) setRefreshing(false);
@@ -154,9 +140,7 @@ export default function App() {
   const fetchDiscovery = useCallback(async () => {
     setLoadingDiscover(true);
     try {
-      const res = await fetch('/api/discover');
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await apiFetch('/api/discover');
       setDiscovered(Array.isArray(data.discovered) ? data.discovered : []);
     } catch {
       // ignore
@@ -165,30 +149,74 @@ export default function App() {
     }
   }, []);
 
+  const fetchBackgroundCounts = useCallback(async () => {
+    try {
+      const [dk, pm, up] = await Promise.all([
+        apiFetch('/api/docker/containers').catch(() => null),
+        apiFetch('/api/pm2/processes').catch(() => null),
+        apiFetch('/api/updates/status').catch(() => null),
+      ]);
+      if (dk?.available && Array.isArray(dk.containers)) {
+        setDockerRunningCount(dk.containers.filter((c) => c.state === 'running').length);
+      }
+      if (pm?.available && Array.isArray(pm.processes)) {
+        setPm2OnlineCount(pm.processes.filter((p) => p.status === 'online').length);
+      }
+      if (up?.supported && Array.isArray(up.packages)) {
+        setPendingUpdatesCount(up.packages.length);
+        setHasSecurityUpdates(up.securityCount > 0);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
+    if (!authenticated) return undefined;
     fetchOverview();
     fetchDiscovery();
-    const interval = setInterval(() => {
+    fetchBackgroundCounts();
+    const timer = setInterval(() => {
       fetchOverview(false);
     }, 10000);
-    return () => clearInterval(interval);
-  }, [fetchOverview, fetchDiscovery]);
+    return () => clearInterval(timer);
+  }, [authenticated, fetchOverview, fetchDiscovery, fetchBackgroundCounts]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (
+        authenticated &&
+        viewMode === 'complex' &&
+        activeTab === 'apps' &&
+        e.key === '/' &&
+        !appModalOpen &&
+        !discoverModalOpen &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [authenticated, viewMode, activeTab, appModalOpen, discoverModalOpen]);
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setAuthenticated(false);
+    setUsername('');
+  };
 
   const handleSaveApp = async (payload) => {
     const isUpdate = Boolean(payload.id);
     const url = isUpdate ? `/api/apps/${encodeURIComponent(payload.id)}` : '/api/apps';
     const method = isUpdate ? 'PUT' : 'POST';
-
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Échec de sauvegarde');
-    }
-
+    await apiFetch(url, { method, body: payload });
     await Promise.all([fetchOverview(), fetchDiscovery()]);
   };
 
@@ -212,7 +240,7 @@ export default function App() {
   const handleConfirmDelete = async () => {
     if (!deletingApp) return;
     try {
-      await fetch(`/api/apps/${encodeURIComponent(deletingApp.id)}`, { method: 'DELETE' });
+      await apiFetch(`/api/apps/${encodeURIComponent(deletingApp.id)}`, { method: 'DELETE' });
       setDeletingApp(null);
       await Promise.all([fetchOverview(), fetchDiscovery()]);
     } catch {
@@ -222,10 +250,9 @@ export default function App() {
 
   const handleToggleIgnorePort = async (port, ignored) => {
     try {
-      await fetch('/api/discover/ignore', {
+      await apiFetch('/api/discover/ignore', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ port, ignored }),
+        body: { port, ignored },
       });
       await fetchDiscovery();
     } catch {
@@ -234,26 +261,17 @@ export default function App() {
   };
 
   const handleSaveProxy = async (payload) => {
-    const res = await fetch('/api/tailscale/proxies', {
+    await apiFetch('/api/tailscale/proxies', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: payload,
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Échec de configuration du proxy HTTPS');
-    }
     await Promise.all([fetchOverview(), fetchDiscovery()]);
   };
 
   const handleDeleteProxy = async (httpsPort) => {
-    const res = await fetch(`/api/tailscale/proxies/${encodeURIComponent(httpsPort)}`, {
+    await apiFetch(`/api/tailscale/proxies/${encodeURIComponent(httpsPort)}`, {
       method: 'DELETE',
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Échec de suppression du proxy HTTPS');
-    }
     await Promise.all([fetchOverview(), fetchDiscovery()]);
   };
 
@@ -288,82 +306,118 @@ export default function App() {
     [apps, tailscale]
   );
 
-  return (
-    <div className="m3-ambient-shell">
-      <div className="m3-noise-layer" />
+  const currentTabMeta =
+    COMPLEX_TABS.find((t) => t.id === activeTab) || COMPLEX_TABS[0];
 
-      <div className="m3-content-layer">
-        {viewMode === 'simple' ? (
+  const sidebarBadges = {
+    apps: apps.length || null,
+    docker: dockerRunningCount,
+    pm2: pm2OnlineCount,
+    proxies: tailscale?.serve?.length || null,
+    system: pendingUpdatesCount > 0 ? pendingUpdatesCount : null,
+    systemAlert: pendingUpdatesCount > 0 || hasSecurityUpdates,
+  };
+
+  return (
+    <div className="ambient-bg text-slate-900 dark:text-slate-100">
+      <div className="noise-overlay" />
+
+      <div className="relative z-10">
+        {authChecking ? (
+          <div className="min-h-screen flex items-center justify-center text-xs text-slate-500">
+            Vérification de la session sécurisée...
+          </div>
+        ) : !authenticated ? (
+          <>
+            <div className="fixed top-4 right-4 z-30">
+              <ThemePopover
+                dark={dark}
+                setDark={setDark}
+                accent={accent}
+                setAccent={setAccent}
+                compact
+              />
+            </div>
+            <LoginScreen
+              initialized={authInitialized}
+              onAuthenticated={(user) => {
+                setAuthInitialized(true);
+                setUsername(user);
+                setAuthenticated(true);
+              }}
+            />
+          </>
+        ) : viewMode === 'simple' ? (
           /* =========================================================
-             SIMPLE VIEW (DEFAULT): ONLY APPS ON NOISY MATERIAL GRADIENT
+             SIMPLE MODE: CENTERED APPS ON NOISY GRADIENT
              ========================================================= */
           <>
-            <div className="simple-floating-controls">
+            <div className="fixed top-4 right-4 z-30 flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/75 dark:bg-slate-900/75 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-lg">
+              <ThemePopover
+                dark={dark}
+                setDark={setDark}
+                accent={accent}
+                setAccent={setAccent}
+                compact
+              />
+
               <button
                 type="button"
-                className="circle small transparent"
-                onClick={() => setDark((d) => !d)}
-                title={dark ? 'Mode clair' : 'Mode sombre'}
-                style={{ margin: 0 }}
+                onClick={() => {
+                  setActiveTab('network');
+                  setViewMode('complex');
+                }}
+                title="Carte mentale du réseau"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
-                {dark ? <Sun size={16} /> : <Moon size={16} />}
+                <Network className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span className="hidden sm:inline">Carte</span>
               </button>
 
               <button
                 type="button"
-                className="small round transparent"
-                onClick={() => setViewMode('map')}
-                title="Visualiser la carte mentale du réseau"
-                style={{ margin: 0, height: '2.05rem', padding: '0 0.75rem' }}
+                onClick={() => setViewMode('complex')}
+                title="Ouvrir le mode complet (Sidebar, Docker, PM2, Proxies, Mises à jour)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent shadow-2xs transition-colors cursor-pointer"
               >
-                <Network size={15} />
-                <span>Carte</span>
-              </button>
-
-              <button
-                type="button"
-                className="small round tonal"
-                onClick={() => setViewMode('full')}
-                title="Ouvrir l’interface complète (système, Tailscale, proxies HTTPS, ajout d’applis)"
-                style={{ margin: 0, height: '2.05rem', padding: '0 0.85rem' }}
-              >
-                <SlidersHorizontal size={14} />
+                <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Complet</span>
-                {unignoredCount > 0 && (
-                  <span
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: 99,
-                      background: 'var(--primary)',
-                    }}
-                  />
+                {(pendingUpdatesCount > 0 || unignoredCount > 0) && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Se déconnecter"
+                className="p-1.5 rounded-xl text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="simple-launchpad">
+            <main className="min-h-screen max-w-5xl mx-auto px-5 pt-20 pb-12 flex flex-col items-center justify-center">
               {loadingOverview && apps.length === 0 ? (
-                <div style={{ opacity: 0.7, fontSize: '0.9rem' }}>Chargement...</div>
+                <div className="text-xs text-slate-500">Chargement des applications...</div>
               ) : apps.length === 0 ? (
-                <div style={{ textAlign: 'center' }}>
-                  <p style={{ opacity: 0.8, marginBottom: '1rem' }}>
-                    Aucune application enregistrée.
-                  </p>
+                <div className="text-center space-y-3">
+                  <p className="text-sm text-slate-500">Aucune application enregistrée.</p>
                   <button
                     type="button"
-                    className="fill round"
                     onClick={() => {
-                      setViewMode('full');
+                      setViewMode('complex');
+                      setActiveTab('apps');
                       setAppModalOpen(true);
                     }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold btn-accent cursor-pointer"
                   >
-                    <Plus size={16} />
+                    <Plus className="w-4 h-4" />
                     <span>Ajouter une application</span>
                   </button>
                 </div>
               ) : (
-                <section className="simple-apps-grid">
+                <section className="w-full grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                   {apps.map((app) => (
                     <AppCard
                       key={app.id}
@@ -372,248 +426,240 @@ export default function App() {
                       tailscale={tailscale}
                       variant="simple"
                       onRequestProxy={() => {
-                        setViewMode('full');
-                        setProxyModalOpen(true);
+                        setViewMode('complex');
+                        setActiveTab('proxies');
                       }}
                     />
                   ))}
                 </section>
               )}
-            </div>
+            </main>
           </>
         ) : (
           /* =========================================================
-             COMPLETE VIEW & NETWORK MIND MAP VIEW
+             COMPLEX MODE: SIDEBAR + SLEEK TOP BANNER + SEPARATED TABS
              ========================================================= */
-          <div className="full-container">
-            {/* Material You Top Navigation Card */}
-            <header className="m3-glass-card">
-              <div className="m3-topbar">
-                {/* Brand & Theme Palette */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
-                  <RunpierBrandIcon />
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <strong style={{ fontSize: '1.08rem', letterSpacing: '-0.01em' }}>
-                        Runpier
-                      </strong>
-                      <span className="chip small round" style={{ margin: 0, height: '1.5rem' }}>
-                        <Lock size={12} />
-                        <span className="tabular-nums">
-                          {httpsAppsCount}/{apps.length} HTTPS
-                        </span>
+          <div className="max-w-[1440px] mx-auto p-3 sm:p-4 flex gap-4 min-h-screen">
+            <Sidebar
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              mobileOpen={mobileNavOpen}
+              setMobileOpen={setMobileNavOpen}
+              hostname={tailscale?.self?.dnsName || system?.hostname || 'rpi4'}
+              username={username}
+              badges={sidebarBadges}
+              onSwitchSimple={() => setViewMode('simple')}
+              onLogout={handleLogout}
+            />
+
+            <div className="flex-1 min-w-0 flex flex-col gap-4 pb-8">
+              {/* Sleek Top Banner (Bandeau épuré) */}
+              <header className="relative z-30 px-4 py-3 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(true)}
+                    className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    <Menu className="w-4 h-4" />
+                  </button>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2.5">
+                      <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
+                        {currentTabMeta.label}
+                      </h1>
+                      <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-mono font-semibold badge-accent border tabular-nums">
+                        <Lock className="w-3 h-3" />
+                        {httpsAppsCount}/{apps.length} HTTPS
                       </span>
                     </div>
-                    <div style={{ fontSize: '0.75rem', opacity: 0.7 }}>
-                      Material You · {tailscale?.self?.dnsName || system?.hostname || 'rpi4'}
-                    </div>
-                  </div>
-
-                  {/* Material You Dynamic Color Seeds */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      paddingLeft: '0.4rem',
-                    }}
-                    title="Couleur dynamique Material You"
-                  >
-                    {M3_SEEDS.map((s) => (
-                      <button
-                        key={s.hex}
-                        type="button"
-                        aria-label={s.name}
-                        title={`Palette ${s.name}`}
-                        onClick={() => setSeedColor(s.hex)}
-                        className={`m3-seed-dot ${seedColor === s.hex ? 'active' : ''}`}
-                        style={{ backgroundColor: s.hex, margin: 0 }}
-                      />
-                    ))}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate hidden sm:block">
+                      {currentTabMeta.subtitle}
+                    </p>
                   </div>
                 </div>
 
-                {/* Actions & View Switcher */}
-                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-                  <button
-                    type="button"
-                    className={`small round ${viewMode === 'map' ? 'fill' : 'tonal'}`}
-                    onClick={() => setViewMode(viewMode === 'map' ? 'full' : 'map')}
-                    style={{ margin: 0 }}
-                  >
-                    {viewMode === 'map' ? <LayoutGrid size={14} /> : <Network size={14} />}
-                    <span>{viewMode === 'map' ? 'Grille complète' : 'Carte réseau'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="small round tonal"
-                    onClick={() => setProxyModalOpen(true)}
-                    style={{ margin: 0 }}
-                  >
-                    <Lock size={14} />
-                    <span>Proxies HTTPS ({tailscale?.serve?.length || 0})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="small round tonal"
-                    onClick={() => {
-                      setDiscoverModalOpen(true);
-                      fetchDiscovery();
-                    }}
-                    style={{ margin: 0 }}
-                  >
-                    <Radar size={14} />
-                    <span>Détecter</span>
-                    {unignoredCount > 0 && (
-                      <span
-                        className="tabular-nums"
-                        style={{
-                          padding: '0 6px',
-                          borderRadius: 99,
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          background: 'var(--primary)',
-                          color: 'var(--on-primary)',
-                        }}
-                      >
-                        {unignoredCount}
+                {/* Right Banner Controls: Quick System Pill + Contextual Buttons + Theme Popover */}
+                <div className="flex items-center flex-wrap gap-2">
+                  {system && (
+                    <div className="hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/70 dark:border-white/8 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Cpu className="w-3.5 h-3.5 text-slate-400" />
+                        {(system.cpu?.percent ?? 0).toFixed(0)}%
                       </span>
-                    )}
-                  </button>
+                      {system.cpu?.tempC !== null && system.cpu?.tempC !== undefined && (
+                        <span className="inline-flex items-center gap-1">
+                          <Thermometer className="w-3.5 h-3.5 text-slate-400" />
+                          {system.cpu.tempC.toFixed(1)}°C
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {activeTab === 'apps' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscoverModalOpen(true);
+                          fetchDiscovery();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/10 transition-colors cursor-pointer"
+                      >
+                        <Radar className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        <span>Détecter</span>
+                        {unignoredCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold btn-accent tabular-nums">
+                            {unignoredCount}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingApp(null);
+                          setAppModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent shadow-2xs transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Ajouter</span>
+                      </button>
+                    </>
+                  )}
 
                   <button
                     type="button"
-                    className="small round fill"
-                    onClick={() => {
-                      setEditingApp(null);
-                      setAppModalOpen(true);
-                    }}
-                    style={{ margin: 0 }}
-                  >
-                    <Plus size={15} />
-                    <span>Ajouter</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="circle small transparent"
                     onClick={() => {
                       fetchOverview(true);
                       fetchDiscovery();
+                      fetchBackgroundCounts();
                     }}
-                    title="Rafraîchir"
-                    style={{ margin: 0 }}
+                    title="Actualiser les données"
+                    className="p-1.5 rounded-xl bg-white/80 hover:bg-white dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-white/10 transition-colors cursor-pointer"
                   >
-                    <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
+                    <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
                   </button>
 
-                  <button
-                    type="button"
-                    className="circle small transparent"
-                    onClick={() => setDark((d) => !d)}
-                    title={dark ? 'Thème clair' : 'Thème sombre'}
-                    style={{ margin: 0 }}
-                  >
-                    {dark ? <Sun size={15} /> : <Moon size={15} />}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="small round border"
-                    onClick={() => setViewMode('simple')}
-                    title="Revenir au dashboard minimaliste"
-                    style={{ margin: 0 }}
-                  >
-                    <Sparkles size={14} />
-                    <span>Vue simple</span>
-                  </button>
+                  <ThemePopover
+                    dark={dark}
+                    setDark={setDark}
+                    accent={accent}
+                    setAccent={setAccent}
+                  />
                 </div>
-              </div>
-            </header>
+              </header>
 
-            {viewMode === 'map' ? (
-              <NetworkMindMap
-                system={system}
-                tailscale={tailscale}
-                apps={apps}
-                health={health}
-                discovered={discovered}
-                onOpenProxyManager={() => setProxyModalOpen(true)}
-                onQuickAddDiscovered={handleQuickAddFromMap}
-                onEditApp={(target) => {
-                  setEditingApp(target);
-                  setAppModalOpen(true);
-                }}
-              />
-            ) : (
-              <>
-                {/* RPi 4 & Tailscale Status Panels */}
-                <SystemPanels
+              {/* Active Tab Content */}
+              {activeTab === 'apps' && (
+                <div className="space-y-4">
+                  <SystemPanels
+                    system={system}
+                    tailscale={tailscale}
+                    onOpenProxiesTab={() => setActiveTab('proxies')}
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {categories.map((cat) => {
+                        const active = activeCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setActiveCategory(cat)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                              active
+                                ? 'btn-accent border-transparent shadow-2xs'
+                                : 'bg-white/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/10 hover:bg-white dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative w-full sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        placeholder="Filtrer les applis... (/)"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl text-xs bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      />
+                    </div>
+                  </div>
+
+                  <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                    {filteredApps.map((app) => (
+                      <AppCard
+                        key={app.id}
+                        app={app}
+                        status={health[app.id]}
+                        tailscale={tailscale}
+                        variant="full"
+                        onEdit={(target) => {
+                          setEditingApp(target);
+                          setAppModalOpen(true);
+                        }}
+                        onDelete={(target) => setDeletingApp(target)}
+                        onRequestProxy={() => setActiveTab('proxies')}
+                      />
+                    ))}
+                  </section>
+                </div>
+              )}
+
+              {activeTab === 'network' && (
+                <NetworkMindMap
                   system={system}
                   tailscale={tailscale}
-                  onOpenProxyManager={() => setProxyModalOpen(true)}
-                />
-
-                {/* Search & Categories */}
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
+                  apps={apps}
+                  health={health}
+                  discovered={discovered}
+                  onOpenProxiesTab={() => setActiveTab('proxies')}
+                  onQuickAddDiscovered={handleQuickAddFromMap}
+                  onEditApp={(target) => {
+                    setEditingApp(target);
+                    setAppModalOpen(true);
                   }}
-                >
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setActiveCategory(cat)}
-                        className={`chip round ${activeCategory === cat ? 'fill' : ''}`}
-                        style={{ margin: 0 }}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
+                />
+              )}
 
-                  <div className="field round fill small prefix" style={{ margin: 0, minWidth: 230 }}>
-                    <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Search size={15} />
-                    </i>
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      placeholder="Filtrer les applis... (/)"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
-                </div>
+              {activeTab === 'docker' && (
+                <DockerTab onCountChange={(cnt) => setDockerRunningCount(cnt)} />
+              )}
 
-                {/* Complete App Cards Grid */}
-                <section className="m3-full-apps-grid">
-                  {filteredApps.map((app) => (
-                    <AppCard
-                      key={app.id}
-                      app={app}
-                      status={health[app.id]}
-                      tailscale={tailscale}
-                      variant="full"
-                      onEdit={(target) => {
-                        setEditingApp(target);
-                        setAppModalOpen(true);
-                      }}
-                      onDelete={(target) => setDeletingApp(target)}
-                      onRequestProxy={() => setProxyModalOpen(true)}
-                    />
-                  ))}
-                </section>
-              </>
-            )}
+              {activeTab === 'pm2' && (
+                <Pm2Tab onCountChange={(cnt) => setPm2OnlineCount(cnt)} />
+              )}
+
+              {activeTab === 'proxies' && (
+                <ProxiesTab
+                  tailscale={tailscale}
+                  apps={apps}
+                  suggestedNextPort={suggestedNextPort}
+                  onSaveProxy={handleSaveProxy}
+                  onDeleteProxy={handleDeleteProxy}
+                />
+              )}
+
+              {activeTab === 'system' && (
+                <SystemSecurityTab
+                  currentUsername={username}
+                  onUsernameChanged={(next) => setUsername(next)}
+                  onUpdatesCountChange={(cnt, hasSec) => {
+                    setPendingUpdatesCount(cnt);
+                    setHasSecurityUpdates(hasSec);
+                  }}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -647,58 +693,41 @@ export default function App() {
         onClose={() => setDiscoverModalOpen(false)}
       />
 
-      <ProxyManagerModal
-        isOpen={proxyModalOpen}
-        tailscale={tailscale}
-        apps={apps}
-        suggestedNextPort={suggestedNextPort}
-        onSaveProxy={handleSaveProxy}
-        onDeleteProxy={handleDeleteProxy}
-        onClose={() => setProxyModalOpen(false)}
-      />
-
-      {/* Delete App Confirmation */}
+      {/* Delete Confirmation */}
       {deletingApp && (
-        <div className="m3-modal-backdrop" onClick={() => setDeletingApp(null)}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs"
+          onClick={() => setDeletingApp(null)}
+        >
           <div
-            className="m3-dialog-box"
-            style={{ maxWidth: '400px' }}
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <div
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 12,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: 'var(--error-container)',
-                  color: 'var(--on-error-container)',
-                }}
-              >
-                <Trash2 size={18} />
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-xl bg-rose-500/10 text-rose-500 border border-rose-500/20 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Supprimer {deletingApp.name} ?
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Le raccourci sera retiré du dashboard sans arrêter le service ni son proxy Tailscale.
+                </p>
               </div>
-              <h6 style={{ margin: 0, fontWeight: 700 }}>Supprimer {deletingApp.name} ?</h6>
             </div>
-            <p style={{ fontSize: '0.84rem', opacity: 0.78, margin: '0 0 1.1rem' }}>
-              Le raccourci sera retiré du dashboard (le service et son proxy Tailscale ne seront pas arrêtés).
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                className="transparent round"
                 onClick={() => setDeletingApp(null)}
-                style={{ margin: 0 }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Annuler
               </button>
               <button
                 type="button"
-                className="fill round"
                 onClick={handleConfirmDelete}
-                style={{ margin: 0, background: 'var(--error)', color: 'var(--on-error)' }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500 hover:bg-rose-600 text-white cursor-pointer"
               >
                 Supprimer
               </button>
