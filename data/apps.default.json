@@ -1,0 +1,65 @@
+{
+  "apps": [
+    {
+      "id": "home-assistant",
+      "name": "Home Assistant",
+      "description": "Domotique & automatisations",
+      "category": "Domotique",
+      "protocol": "http",
+      "port": 8123,
+      "path": "/",
+      "tailscaleHttpsPort": null,
+      "customUrl": "",
+      "icon": "https://cdn.jsdelivr.net/gh/selfhst/icons/svg/home-assistant.svg"
+    },
+    {
+      "id": "flowplan",
+      "name": "Flowplan",
+      "description": "Planification & espace de travail",
+      "category": "Productivité",
+      "protocol": "http",
+      "port": 8080,
+      "path": "/",
+      "tailscaleHttpsPort": 3100,
+      "customUrl": "",
+      "icon": "https://api.iconify.design/lucide/calendar-range.svg?color=%2338bdf8"
+    },
+    {
+      "id": "directus",
+      "name": "Directus",
+      "description": "CMS Headless & Studio de données",
+      "category": "Données",
+      "protocol": "http",
+      "port": 8055,
+      "path": "/",
+      "tailscaleHttpsPort": null,
+      "customUrl": "",
+      "icon": "https://api.iconify.design/simple-icons/directus.svg?color=%238b5cf6"
+    },
+    {
+      "id": "electrostock",
+      "name": "ElectroStock",
+      "description": "Gestion de stock électronique",
+      "category": "Projets",
+      "protocol": "http",
+      "port": 3000,
+      "path": "/",
+      "tailscaleHttpsPort": 3300,
+      "customUrl": "",
+      "icon": "https://api.iconify.design/lucide/cpu.svg?color=%2310b981"
+    },
+    {
+      "id": "belote-coach",
+      "name": "Belote Coach",
+      "description": "Coach & analyse de parties de Belote",
+      "category": "Projets",
+      "protocol": "http",
+      "port": 3020,
+      "path": "/",
+      "tailscaleHttpsPort": 3400,
+      "customUrl": "",
+      "icon": "https://api.iconify.design/lucide/spade.svg?color=%23f59e0b"
+    }
+  ],
+  "ignoredPorts": []
+}
