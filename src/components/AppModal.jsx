@@ -5,16 +5,24 @@ import {
   Sparkles,
   Globe,
   Loader2,
-  Check,
+  Lock,
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
 import AppIcon from './AppIcon.jsx';
 
-const CATEGORY_PRESETS = ['Domotique', 'Productivité', 'Données', 'Projets', 'Média', 'Système'];
+const CATEGORY_PRESETS = ['Productivité', 'Domotique', 'Données', 'Projets', 'Média', 'Système'];
 
-export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
+export default function AppModal({
+  isOpen,
+  initialApp,
+  tailscale,
+  suggestedNextPort,
+  onClose,
+  onSave,
+}) {
   const isEditing = Boolean(initialApp?.id);
+  const serveList = Array.isArray(tailscale?.serve) ? tailscale.serve : [];
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -23,11 +31,12 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
   const [port, setPort] = useState('');
   const [path, setPath] = useState('/');
   const [tailscaleHttpsPort, setTailscaleHttpsPort] = useState('');
+  const [createTailscaleProxy, setCreateTailscaleProxy] = useState(true);
   const [customUrl, setCustomUrl] = useState('');
   const [icon, setIcon] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Logo search state
+  // API Logo search state
   const [logoQuery, setLogoQuery] = useState('');
   const [logoResults, setLogoResults] = useState([]);
   const [selectedLogoEntry, setSelectedLogoEntry] = useState(null);
@@ -44,20 +53,30 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
     setDescription(initialApp?.description || '');
     setCategory(initialApp?.category || 'Services');
     setProtocol(initialApp?.protocol || 'http');
-    setPort(initialApp?.port ? String(initialApp.port) : '');
+    const initPort = initialApp?.port ? String(initialApp.port) : '';
+    setPort(initPort);
     setPath(initialApp?.path || '/');
-    setTailscaleHttpsPort(
-      initialApp?.tailscaleHttpsPort ? String(initialApp.tailscaleHttpsPort) : ''
-    );
+
+    const matchingServe = initPort
+      ? serveList.find((s) => Number(s.targetPort) === Number(initPort))
+      : null;
+    const initTsPort =
+      matchingServe?.httpsPort ||
+      initialApp?.tailscaleHttpsPort ||
+      suggestedNextPort ||
+      3700;
+
+    setTailscaleHttpsPort(String(initTsPort));
+    setCreateTailscaleProxy(!matchingServe);
     setCustomUrl(initialApp?.customUrl || '');
     setIcon(initialApp?.icon || '');
-    setShowAdvanced(Boolean(initialApp?.tailscaleHttpsPort || initialApp?.customUrl));
+    setShowAdvanced(Boolean(initialApp?.customUrl || (initialApp?.path && initialApp.path !== '/')));
     setLogoQuery(initialApp?.name || '');
     setLogoResults([]);
     setSelectedLogoEntry(null);
     setLogoMessage('');
     setError('');
-  }, [isOpen, initialApp]);
+  }, [isOpen, initialApp, suggestedNextPort]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -68,7 +87,6 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  // Debounced automatic logo search when typing logoQuery
   useEffect(() => {
     if (!isOpen) return undefined;
     const trimmed = logoQuery.trim();
@@ -86,10 +104,10 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
         const items = Array.isArray(data.results) ? data.results : [];
         setLogoResults(items);
         if (items.length === 0) {
-          setLogoMessage('Aucun logo trouvé pour cette recherche.');
+          setLogoMessage('Aucun logo trouvé pour cette requête.');
         }
       } catch {
-        setLogoMessage('Impossible de joindre l’API de recherche de logos.');
+        setLogoMessage('Impossible de joindre l’API de logos.');
       } finally {
         setSearchingLogos(false);
       }
@@ -100,6 +118,19 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
 
   if (!isOpen) return null;
 
+  const existingProxyForPort = port
+    ? serveList.find((s) => Number(s.targetPort) === Number(port))
+    : null;
+
+  const handlePortChange = (val) => {
+    setPort(val);
+    const found = val ? serveList.find((s) => Number(s.targetPort) === Number(val)) : null;
+    if (found) {
+      setTailscaleHttpsPort(String(found.httpsPort));
+      setCreateTailscaleProxy(false);
+    }
+  };
+
   const handleNameChange = (val) => {
     setName(val);
     if (!logoQuery || logoQuery === name) {
@@ -109,7 +140,7 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
 
   const handleFetchFavicon = async () => {
     if (!port && !customUrl) {
-      setLogoMessage('Renseignez d’abord le port ou l’URL de l’application.');
+      setLogoMessage('Renseignez d’abord le port local ou l’URL.');
       return;
     }
     setFetchingFavicon(true);
@@ -126,15 +157,13 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
       const res = await fetch(`/api/logos/favicon?${params.toString()}`);
       const data = await res.json();
       if (!res.ok || !data.iconDataUrl) {
-        setLogoMessage(data.error || 'Aucun favicon trouvé sur ce service.');
+        setLogoMessage(data.error || 'Aucun favicon détecté.');
         return;
       }
       setIcon(data.iconDataUrl);
       setSelectedLogoEntry(null);
-      if (!name && data.pageTitle) {
-        setName(data.pageTitle);
-      }
-      setLogoMessage('Favicon récupéré directement depuis l’application.');
+      if (!name && data.pageTitle) setName(data.pageTitle);
+      setLogoMessage('Favicon récupéré depuis l’application.');
     } catch {
       setLogoMessage('Échec de récupération du favicon.');
     } finally {
@@ -147,6 +176,12 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
     setError('');
     setSaving(true);
     try {
+      const resolvedTsPort = existingProxyForPort
+        ? existingProxyForPort.httpsPort
+        : tailscaleHttpsPort
+          ? Number(tailscaleHttpsPort)
+          : null;
+
       await onSave({
         id: initialApp?.id || undefined,
         name,
@@ -155,7 +190,8 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
         protocol,
         port: port ? Number(port) : null,
         path,
-        tailscaleHttpsPort: tailscaleHttpsPort ? Number(tailscaleHttpsPort) : null,
+        tailscaleHttpsPort: resolvedTsPort,
+        createTailscaleProxy: Boolean(!existingProxyForPort && createTailscaleProxy && port && resolvedTsPort),
         customUrl,
         icon,
       });
@@ -168,161 +204,214 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-100 dark:border-white/10">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            {isEditing ? `Modifier ${initialApp.name}` : 'Ajouter une application'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
+    <div className="m3-modal-backdrop" onClick={onClose}>
+      <div className="m3-dialog-box" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+          <h5 style={{ margin: 0, fontWeight: 700, fontSize: '1.12rem' }}>
+            {isEditing ? `Modifier ${initialApp.name}` : 'Nouvelle application'}
+          </h5>
+          <button type="button" className="circle transparent" onClick={onClose}>
+            <X size={18} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {error && (
-            <div className="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+            <div
+              style={{
+                padding: '0.7rem 0.95rem',
+                borderRadius: 14,
+                background: 'var(--error-container)',
+                color: 'var(--on-error-container)',
+                fontSize: '0.82rem',
+              }}
+            >
               {error}
             </div>
           )}
 
-          {/* Core Info */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-            <div className="sm:col-span-7">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+          {/* Name & Local Port */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.78, marginBottom: 4 }}>
                 Nom de l’application *
               </label>
-              <input
-                type="text"
-                required
-                placeholder="ex: Home Assistant, Jellyfin..."
-                value={name}
-                onChange={(e) => handleNameChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-              />
+              <div className="field border round small" style={{ margin: 0 }}>
+                <input
+                  type="text"
+                  required
+                  placeholder="ex: Jellyfin, Flowplan..."
+                  value={name}
+                  onChange={(e) => handleNameChange(e.target.value)}
+                />
+              </div>
             </div>
 
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Port sur le RPi {!customUrl && '*'}
+            <div>
+              <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.78, marginBottom: 4 }}>
+                Port local sur le RPi {!customUrl && '*'}
               </label>
-              <div className="flex rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-800/80 focus-within:ring-2 focus-within:ring-sky-500/50">
-                <select
-                  value={protocol}
-                  onChange={(e) => setProtocol(e.target.value)}
-                  className="px-2.5 py-2 text-xs font-mono bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-white/10 focus:outline-none"
-                >
-                  <option value="http">http</option>
-                  <option value="https">https</option>
-                </select>
+              <div className="field border round small" style={{ margin: 0 }}>
                 <input
                   type="number"
                   min="1"
                   max="65535"
-                  placeholder="8080"
+                  placeholder="8096"
                   value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono text-slate-900 dark:text-white bg-transparent focus:outline-none tabular-nums"
+                  onChange={(e) => handlePortChange(e.target.value)}
+                  className="mono tabular-nums"
                 />
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+          {/* Category & Description */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.78, marginBottom: 4 }}>
                 Catégorie
               </label>
-              <input
-                type="text"
-                list="runpier-categories"
-                placeholder="Services"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-              />
-              <datalist id="runpier-categories">
-                {CATEGORY_PRESETS.map((cat) => (
-                  <option key={cat} value={cat} />
-                ))}
-              </datalist>
+              <div className="field border round small" style={{ margin: 0 }}>
+                <input
+                  type="text"
+                  list="m3-cat-presets"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                />
+                <datalist id="m3-cat-presets">
+                  {CATEGORY_PRESETS.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
             </div>
 
-            <div className="sm:col-span-7">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <div>
+              <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.78, marginBottom: 4 }}>
                 Description courte
               </label>
-              <input
-                type="text"
-                placeholder="ex: Serveur multimédia"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-              />
+              <div className="field border round small" style={{ margin: 0 }}>
+                <input
+                  type="text"
+                  placeholder="ex: Serveur multimédia"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
             </div>
           </div>
 
-          {/* API Logo Search & Favicon Section */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/45 border border-slate-200/80 dark:border-white/10 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <AppIcon icon={icon} name={name || 'App'} size="lg" />
-                <div>
-                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Icône de l’application
+          {/* HTTPS Tailscale Proxy Integration */}
+          {port && (
+            <div
+              style={{
+                padding: '0.9rem 1rem',
+                borderRadius: 18,
+                background: 'var(--surface-container)',
+                border: '1px solid color-mix(in srgb, var(--primary) 30%, var(--outline-variant))',
+              }}
+            >
+              {existingProxyForPort ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.83rem' }}>
+                  <Lock size={16} style={{ color: 'var(--primary)' }} />
+                  <span>
+                    Proxy HTTPS Tailscale déjà actif :{' '}
+                    <strong className="mono">{existingProxyForPort.endpoint}</strong>
+                  </span>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <label className="m3-switch" style={{ margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={createTailscaleProxy}
+                        onChange={(e) => setCreateTailscaleProxy(e.target.checked)}
+                      />
+                      <span className="m3-switch-track"></span>
+                    </label>
+                    <div style={{ fontSize: '0.82rem' }}>
+                      <div style={{ fontWeight: 600 }}>Créer un proxy HTTPS Tailscale Serve</div>
+                      <div style={{ fontSize: '0.73rem', opacity: 0.72 }}>
+                        Sans HTTPS, l’application restera désactivée sur le dashboard
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Recherche via API (selfh.st & Iconify) ou extraction du favicon local
+
+                  {createTailscaleProxy && (
+                    <div style={{ width: 120 }}>
+                      <div className="field border round small" style={{ margin: 0 }}>
+                        <input
+                          type="number"
+                          min="1"
+                          max="65535"
+                          value={tailscaleHttpsPort}
+                          onChange={(e) => setTailscaleHttpsPort(e.target.value)}
+                          placeholder="3700"
+                          className="mono tabular-nums"
+                          title="Port HTTPS Tailscale"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Logo Search via API */}
+          <div
+            style={{
+              padding: '1rem',
+              borderRadius: 20,
+              background: 'var(--surface-container)',
+              border: '1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.65rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <AppIcon icon={icon} name={name || 'App'} size="md" />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>Logo de l’application</div>
+                  <div style={{ fontSize: '0.73rem', opacity: 0.7 }}>
+                    API selfh.st & Iconify ou favicon local
                   </div>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={handleFetchFavicon}
+                className="small tonal round"
                 disabled={fetchingFavicon}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-500/15 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                onClick={handleFetchFavicon}
+                style={{ margin: 0 }}
               >
-                {fetchingFavicon ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500" />
-                ) : (
-                  <Globe className="w-3.5 h-3.5 text-sky-500" />
-                )}
-                Favicon de l’appli
+                {fetchingFavicon ? <Loader2 size={14} /> : <Globe size={14} />}
+                <span>Favicon local</span>
               </button>
             </div>
 
-            {/* Search Input */}
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="field border round small prefix suffix" style={{ margin: 0 }}>
+              <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Search size={15} />
+              </i>
               <input
                 type="text"
-                placeholder="Rechercher un logo par API (ex: home assistant, nginx, cards, cpu...)"
+                placeholder="Chercher un logo via API (ex: home assistant, jellyfin, cards...)"
                 value={logoQuery}
                 onChange={(e) => setLogoQuery(e.target.value)}
-                className="w-full pl-9 pr-9 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500/50"
               />
-              {searchingLogos ? (
-                <Loader2 className="w-4 h-4 text-sky-500 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 text-sky-500/70 absolute right-3 top-1/2 -translate-y-1/2" />
-              )}
+              <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                {searchingLogos ? <Loader2 size={15} /> : <Sparkles size={14} />}
+              </i>
             </div>
 
-            {/* Results Grid */}
             {logoResults.length > 0 && (
-              <div className="space-y-2">
-                <div className="grid grid-cols-6 sm:grid-cols-7 gap-2 max-h-40 overflow-y-auto p-1">
+              <div>
+                <div className="m3-logo-grid">
                   {logoResults.map((item) => {
                     const isSelected =
                       icon === item.url || item.variants?.some((v) => v.url === icon);
@@ -330,48 +419,28 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
                       <button
                         key={item.id}
                         type="button"
+                        title={`${item.name} (${item.source})`}
+                        className={`m3-logo-option ${isSelected ? 'selected' : ''}`}
                         onClick={() => {
                           setIcon(item.url);
                           setSelectedLogoEntry(item);
                         }}
-                        title={`${item.name} (${item.source})`}
-                        className={`relative group flex flex-col items-center justify-center p-2 rounded-xl border transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-sky-500/15 border-sky-500 ring-1 ring-sky-500/40'
-                            : 'bg-white dark:bg-slate-900/90 border-slate-200/80 dark:border-white/10 hover:border-sky-400/50'
-                        }`}
                       >
-                        <img
-                          src={item.url}
-                          alt={item.name}
-                          loading="lazy"
-                          className="w-7 h-7 object-contain"
-                        />
-                        {isSelected && (
-                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-sky-500 text-white flex items-center justify-center">
-                            <Check className="w-2.5 h-2.5" />
-                          </span>
-                        )}
+                        <img src={item.url} alt={item.name} loading="lazy" />
                       </button>
                     );
                   })}
                 </div>
 
                 {selectedLogoEntry?.variants?.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Variantes :
-                    </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem' }}>
                     {selectedLogoEntry.variants.map((v) => (
                       <button
                         key={v.label}
                         type="button"
+                        className={`chip small round ${icon === v.url ? 'fill' : ''}`}
                         onClick={() => setIcon(v.url)}
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                          icon === v.url
-                            ? 'bg-sky-500 text-white border-sky-500'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
-                        }`}
+                        style={{ margin: 0 }}
                       >
                         {v.label}
                       </button>
@@ -381,109 +450,84 @@ export default function AppModal({ isOpen, initialApp, onClose, onSave }) {
               </div>
             )}
 
-            {logoMessage && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">{logoMessage}</p>
-            )}
+            {logoMessage && <div style={{ fontSize: '0.75rem', opacity: 0.78 }}>{logoMessage}</div>}
 
-            <div>
+            <div className="field border round small" style={{ margin: 0 }}>
               <input
                 type="text"
-                placeholder="Ou collez une URL d’image / SVG personnalisée..."
+                placeholder="Ou URL d’icône personnalisée (SVG / PNG)..."
                 value={icon.startsWith('data:') ? '(Favicon intégré en Base64)' : icon}
                 onChange={(e) => {
-                  if (!e.target.value.startsWith('(Favicon')) {
-                    setIcon(e.target.value);
-                  }
+                  if (!e.target.value.startsWith('(Favicon')) setIcon(e.target.value);
                 }}
-                className="w-full px-3 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                className="mono"
+                style={{ fontSize: '0.76rem' }}
               />
-              {icon && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIcon('');
-                    setSelectedLogoEntry(null);
-                  }}
-                  className="mt-1 text-[11px] text-slate-400 hover:text-rose-500 cursor-pointer"
-                >
-                  Réinitialiser l’icône
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Advanced Routing Options */}
+          {/* Advanced URL options */}
           <div>
             <button
               type="button"
+              className="small transparent round"
               onClick={() => setShowAdvanced((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+              style={{ margin: 0, padding: '0 0.5rem' }}
             >
-              {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              Options avancées (chemin, HTTPS Tailscale Serve, URL externe)
+              {showAdvanced ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              <span>Options avancées (chemin, URL HTTPS externe)</span>
             </button>
 
             {showAdvanced && (
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10">
-                <div className="sm:col-span-6">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Chemin URL
+              <div
+                style={{
+                  marginTop: '0.6rem',
+                  padding: '0.85rem',
+                  borderRadius: 16,
+                  background: 'var(--surface-container)',
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 2fr',
+                  gap: '0.65rem',
+                }}
+              >
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.73rem', opacity: 0.75, marginBottom: 4 }}>
+                    Chemin
                   </label>
-                  <input
-                    type="text"
-                    placeholder="/"
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white"
-                  />
+                  <div className="field border round small" style={{ margin: 0 }}>
+                    <input
+                      type="text"
+                      value={path}
+                      onChange={(e) => setPath(e.target.value)}
+                      className="mono"
+                    />
+                  </div>
                 </div>
-
-                <div className="sm:col-span-6">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Port HTTPS Tailscale Serve (optionnel)
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.73rem', opacity: 0.75, marginBottom: 4 }}>
+                    URL HTTPS personnalisée
                   </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="65535"
-                    placeholder="ex: 3100, 3300..."
-                    value={tailscaleHttpsPort}
-                    onChange={(e) => setTailscaleHttpsPort(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white tabular-nums"
-                  />
-                </div>
-
-                <div className="sm:col-span-12">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    URL complète personnalisée (remplace l’hôte automatique si renseignée)
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://..."
-                    value={customUrl}
-                    onChange={(e) => setCustomUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white"
-                  />
+                  <div className="field border round small" style={{ margin: 0 }}>
+                    <input
+                      type="url"
+                      placeholder="https://..."
+                      value={customUrl}
+                      onChange={(e) => setCustomUrl(e.target.value)}
+                      className="mono"
+                    />
+                  </div>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-white/10">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', paddingTop: '0.4rem' }}>
+            <button type="button" className="transparent round" onClick={onClose} style={{ margin: 0 }}>
               Annuler
             </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 hover:bg-sky-600 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {isEditing ? 'Enregistrer' : 'Ajouter au dashboard'}
+            <button type="submit" disabled={saving} className="fill round" style={{ margin: 0 }}>
+              {saving && <Loader2 size={15} />}
+              <span>{isEditing ? 'Enregistrer' : 'Ajouter'}</span>
             </button>
           </div>
         </form>

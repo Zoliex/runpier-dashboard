@@ -1,31 +1,32 @@
 # Runpier Dashboard
 
-Portail minimaliste auto-hébergé pour **Raspberry Pi 4** centralisant l'accès à toutes vos applications locales et Tailscale sur le **port 80** (et HTTPS Tailscale Serve).
+Portail **Material You** (BeerCSS + Material Dynamic Colors) tout-HTTPS pour **Raspberry Pi 4**, propulsé par **Tailscale Serve**.
 
-## Fonctionnalités
+## Philosophie & Fonctionnalités
 
-- **État du Raspberry Pi 4 en direct** : charge CPU, température thermique (`°C`), état d'alimentation (`vcgencmd`), mémoire RAM, stockage disque, IP LAN et uptime.
-- **État Tailscale intégré** : statut de connexion du nœud, IP Tailscale, domaine MagicDNS (`*.ts.net`), liste des appareils connectés au Tailnet et routes HTTPS `tailscale serve`.
-- **Gestion complète des applications** : ajout, modification, catégorisation et suppression d'applications persistées côté serveur (`data/apps.json`, séparé de `data/apps.default.json` pour préserver vos ajouts lors des `git pull`).
-- **Vérification d'état en temps réel** : ping HTTP/TCP automatique et latence en millisecondes sur chaque carte.
-- **Recherche de logos via API** : recherche instantanée dans les catalogues `selfh.st/icons` et `Iconify` (avec variantes clair/sombre/couleurs) + extraction en 1 clic du favicon réel de l'application active.
-- **Détection des applications non enregistrées** : scan en direct des ports TCP ouverts, conteneurs Docker et processus PM2 non référencés pour les ajouter en un clic (ou ignorer des ports techniques).
-- **Routage intelligent LAN / Tailscale** : adaptation automatique des liens selon que vous accédez au dashboard via l'IP locale, l'IP Tailscale ou le domaine HTTPS `*.ts.net`.
+- **Deux vues complémentaires** :
+  - **Vue simple (par défaut)** : uniquement vos applications centrées sur un dégradé atmosphérique Material You avec texture de bruit (grain SVG), sans encombrement visuel.
+  - **Vue complète (à la demande)** : télémétrie matérielle du RPi 4 (CPU, température, RAM, stockage, uptime), état du réseau Tailscale, palette dynamique Material You, détection des services actifs et gestion des proxies HTTPS.
+- **Politique 100 % HTTPS & Gestionnaire Tailscale Serve** :
+  - Le dashboard écoute uniquement en local (`127.0.0.1:3080`) derrière le proxy TLS Tailscale Serve (`https://<votre-noeud>.ts.net`).
+  - Chaque application utilise automatiquement son proxy HTTPS Tailscale Serve lorsqu'il existe.
+  - Toute application dépourvue de HTTPS est automatiquement désactivée/verrouillée tant qu'un proxy HTTPS ne lui est pas associé.
+  - **Interface dédiée aux proxies HTTPS** : création, modification et suppression en direct des routes `tailscale serve` depuis la vue complète.
+- **Recherche de logos via API & Auto-découverte** :
+  - Recherche instantanée dans `selfh.st/icons` et `Iconify` + extraction du favicon local.
+  - Scan des ports TCP, conteneurs Docker et processus PM2 non enregistrés avec ajout + création de proxy HTTPS en un clic.
 
-## Développement local (Vite + Express)
+## Développement local
 
 ```bash
 npm install
 npm run dev
 ```
 
-- Frontend Vite : `http://localhost:5173`
-- API Backend : `http://localhost:3080`
-
-## Production (Port 80 sur Raspberry Pi)
+## Production (derrière Tailscale Serve HTTPS)
 
 ```bash
 npm install
 npm run build
-PORT=80 npm start
+HOST=127.0.0.1 PORT=3080 npm start
 ```

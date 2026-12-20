@@ -1,20 +1,456 @@
-@import "tailwindcss";
+:root {
+  --m3-radius-xl: 28px;
+  --m3-radius-lg: 22px;
+  --m3-radius-md: 16px;
+}
 
-@custom-variant dark (&:where(.dark, .dark *));
+html,
+body {
+  min-height: 100vh;
+  margin: 0;
+  font-family: "Google Sans", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--surface);
+  color: var(--on-surface);
+  overflow-x: hidden;
+}
 
-@layer base {
-  :root {
-    color-scheme: light;
-  }
-  :root.dark {
-    color-scheme: dark;
-  }
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
 
-  body {
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
+.mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
+@keyframes m3-spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+
+.spin {
+  animation: m3-spin 0.9s linear infinite;
+}
+
+/* Prevent BeerCSS from filling stroke-based Lucide SVG icons */
+svg.lucide,
+button svg.lucide,
+.chip svg.lucide,
+.field svg.lucide,
+a svg.lucide {
+  fill: none !important;
+  stroke: currentColor !important;
+}
+
+/* Pure CSS Material You Switch (no font-ligature dependency) */
+.m3-switch {
+  position: relative;
+  display: inline-flex;
+  width: 46px;
+  height: 26px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.m3-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.m3-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--surface-container-highest);
+  border: 2px solid var(--outline);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.m3-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--outline);
+  transform: translateY(-50%);
+  transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), width 0.2s ease, height 0.2s ease, background-color 0.2s ease;
+}
+
+.m3-switch input:checked + .m3-switch-track {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.m3-switch input:checked + .m3-switch-track::after {
+  width: 18px;
+  height: 18px;
+  left: 4px;
+  transform: translate(18px, -50%);
+  background: var(--on-primary);
+}
+
+/* Material You Atmospheric Mesh Gradient + Tactile Film Grain Noise */
+.m3-ambient-shell {
+  position: relative;
+  min-height: 100vh;
+  isolation: isolate;
+  background-color: var(--surface);
+  background-image:
+    radial-gradient(ellipse 68% 58% at 12% 10%, color-mix(in srgb, var(--primary) 26%, transparent), transparent 72%),
+    radial-gradient(ellipse 62% 54% at 88% 16%, color-mix(in srgb, var(--tertiary) 22%, transparent), transparent 70%),
+    radial-gradient(ellipse 75% 60% at 50% 92%, color-mix(in srgb, var(--secondary-container) 48%, transparent), transparent 75%),
+    linear-gradient(160deg, color-mix(in srgb, var(--surface-container-lowest) 85%, var(--primary) 15%) 0%, var(--surface) 52%, color-mix(in srgb, var(--surface) 86%, var(--tertiary) 14%) 100%);
+  background-attachment: fixed;
+}
+
+body.light .m3-ambient-shell {
+  background-image:
+    radial-gradient(ellipse 68% 58% at 12% 10%, color-mix(in srgb, var(--primary-container) 72%, transparent), transparent 72%),
+    radial-gradient(ellipse 62% 54% at 88% 16%, color-mix(in srgb, var(--tertiary-container) 62%, transparent), transparent 70%),
+    radial-gradient(ellipse 75% 60% at 50% 92%, color-mix(in srgb, var(--secondary-container) 65%, transparent), transparent 75%),
+    linear-gradient(160deg, var(--surface) 0%, var(--surface-container-low) 100%);
+}
+
+/* High-frequency SVG fractal noise overlay */
+.m3-noise-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.065;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+body.light .m3-noise-layer {
+  opacity: 0.045;
+  mix-blend-mode: multiply;
+}
+
+.m3-content-layer {
+  position: relative;
+  z-index: 1;
+}
+
+/* Floating top-right controls in Simple Mode */
+.simple-floating-controls {
+  position: fixed;
+  top: 1.1rem;
+  right: 1.25rem;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-container-high) 72%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 55%, transparent);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+/* Simple View Centered Launchpad */
+.simple-launchpad {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4.5rem 1.5rem 3rem;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.simple-apps-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+@media (min-width: 560px) {
+  .simple-apps-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.25rem;
+  }
+}
+
+@media (min-width: 860px) {
+  .simple-apps-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 1.35rem;
+  }
+}
+
+.m3-simple-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  padding: 1.65rem 1.1rem 1.4rem;
+  border-radius: var(--m3-radius-xl);
+  text-decoration: none;
+  color: var(--on-surface);
+  background: color-mix(in srgb, var(--surface-container) 68%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 48%, transparent);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.1);
+  transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+  cursor: pointer;
+}
+
+.m3-simple-tile:hover {
+  transform: translateY(-4px);
+  background: color-mix(in srgb, var(--surface-container-high) 84%, var(--primary) 10%);
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--outline-variant));
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
+}
+
+.m3-simple-tile.is-disabled {
+  opacity: 0.52;
+  filter: saturate(0.35);
+}
+
+.m3-simple-tile.is-disabled:hover {
+  transform: none;
+  border-color: color-mix(in srgb, var(--error) 50%, var(--outline-variant));
+}
+
+.m3-status-pip {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.m3-status-pip.online {
+  background-color: #22c55e;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.65);
+}
+
+.m3-status-pip.offline {
+  background-color: #ef4444;
+}
+
+.m3-status-pip.locked {
+  background-color: #f59e0b;
+}
+
+/* App Icon Squircle */
+.m3-app-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--secondary-container) 65%, var(--surface-container-highest));
+  color: var(--on-secondary-container);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 45%, transparent);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.m3-app-icon.sz-lg {
+  width: 64px;
+  height: 64px;
+  padding: 13px;
+  border-radius: 22px;
+}
+
+.m3-app-icon.sz-md {
+  width: 52px;
+  height: 52px;
+  padding: 11px;
+  border-radius: 18px;
+}
+
+.m3-app-icon.sz-sm {
+  width: 42px;
+  height: 42px;
+  padding: 8px;
+  border-radius: 14px;
+}
+
+.m3-app-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Complete Mode Layout */
+.full-container {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 3.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.m3-glass-card {
+  border-radius: var(--m3-radius-xl) !important;
+  background: color-mix(in srgb, var(--surface-container) 78%, transparent) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent) !important;
+  padding: 1.2rem 1.35rem !important;
+  margin: 0 !important;
+}
+
+.m3-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.m3-telemetry-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.1rem;
+}
+
+@media (min-width: 960px) {
+  .m3-telemetry-grid {
+    grid-template-columns: 7fr 5fr;
+  }
+}
+
+.m3-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+}
+
+@media (min-width: 600px) {
+  .m3-metrics-row {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.m3-metric-box {
+  padding: 0.85rem 0.95rem;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface-container-high) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 35%, transparent);
+}
+
+.m3-full-apps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.m3-full-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.m3-full-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--outline-variant)) !important;
+}
+
+.m3-full-card.is-disabled {
+  border-style: dashed !important;
+  border-color: color-mix(in srgb, var(--error) 45%, var(--outline-variant)) !important;
+}
+
+/* Modal Backdrop & M3 Dialog Container */
+.m3-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(6, 10, 18, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.m3-dialog-box {
+  width: 100%;
+  max-width: 620px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: var(--m3-radius-xl);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 60%, transparent);
+  padding: 1.5rem;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
+}
+
+.m3-seed-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  min-inline-size: unset !important;
+  block-size: 22px !important;
+  inline-size: 22px !important;
+  transition: transform 0.15s ease;
+}
+
+.m3-seed-dot.active {
+  border-color: var(--on-surface);
+  transform: scale(1.15);
+}
+
+.m3-logo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 0.5rem;
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 0.25rem;
+}
+
+.m3-logo-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 54px;
+  padding: 0.55rem;
+  border-radius: 14px;
+  background: var(--surface-container);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 50%, transparent);
+  cursor: pointer;
+  min-inline-size: unset !important;
+}
+
+.m3-logo-option.selected {
+  background: var(--primary-container);
+  border-color: var(--primary);
+  outline: 2px solid var(--primary);
+}
+
+.m3-logo-option img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }

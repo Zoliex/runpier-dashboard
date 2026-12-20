@@ -133,6 +133,38 @@ export async function deleteApp(id) {
   return true;
 }
 
+export async function clearTailscalePortReferences(httpsPort) {
+  const numPort = Number(httpsPort);
+  const store = await readStore();
+  let changed = false;
+  for (const app of store.apps) {
+    if (Number(app.tailscaleHttpsPort) === numPort) {
+      app.tailscaleHttpsPort = null;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await saveStore(store);
+  }
+}
+
+export async function syncAppTailscalePort(localPort, httpsPort) {
+  const loc = Number(localPort);
+  const ext = Number(httpsPort);
+  if (!loc || !ext) return;
+  const store = await readStore();
+  let changed = false;
+  for (const app of store.apps) {
+    if (Number(app.port) === loc && Number(app.tailscaleHttpsPort) !== ext) {
+      app.tailscaleHttpsPort = ext;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await saveStore(store);
+  }
+}
+
 export async function setPortIgnored(port, ignored) {
   const numPort = Number(port);
   if (!Number.isInteger(numPort) || numPort < 1 || numPort > 65535) {

@@ -1,136 +1,241 @@
-import { ExternalLink, Pencil, Trash2, Lock } from 'lucide-react';
+import { Lock, ShieldAlert, Pencil, Trash2, ExternalLink, Plus } from 'lucide-react';
 import AppIcon from './AppIcon.jsx';
-import { resolveAppHref } from '../utils/format.js';
+import { resolveAppSecurity } from '../utils/format.js';
 
 export default function AppCard({
   app,
   status,
-  tailscaleDns,
-  tailscaleIp,
-  editMode,
+  tailscale,
+  variant = 'simple',
   onEdit,
   onDelete,
+  onRequestProxy,
 }) {
-  const href = resolveAppHref(app, { tailscaleDns, tailscaleIp });
-  const isOnline = status?.online;
+  const security = resolveAppSecurity(app, tailscale);
+  const isOnline = Boolean(status?.online);
   const isChecking = status === undefined;
 
-  return (
-    <div className="group relative rounded-2xl bg-white dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 hover:border-sky-500/40 dark:hover:border-sky-400/40 shadow-xs hover:shadow-md transition-all duration-200">
+  // Minimalist Simple Mode Tile (Apps Only on Noisy Gradient)
+  if (variant === 'simple') {
+    if (!security.httpsReady) {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onRequestProxy(app)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onRequestProxy(app);
+          }}
+          title={`${app.name} est désactivée (aucun proxy HTTPS actif). Cliquez pour configurer un proxy HTTPS.`}
+          className="m3-simple-tile is-disabled"
+        >
+          <span className="m3-status-pip locked" />
+          <AppIcon icon={app.icon} name={app.name} size="lg" />
+          <div style={{ textAlign: 'center', minWidth: 0, width: '100%' }}>
+            <div
+              style={{
+                fontWeight: 600,
+                fontSize: '0.94rem',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {app.name}
+            </div>
+            <div
+              style={{
+                fontSize: '0.72rem',
+                opacity: 0.8,
+                marginTop: 3,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <ShieldAlert size={12} />
+              <span>HTTPS requis</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
       <a
-        href={href}
+        href={security.href}
         target="_blank"
         rel="noreferrer"
-        onClick={(e) => {
-          if (editMode) {
-            e.preventDefault();
-            onEdit(app);
-          }
-        }}
-        className="flex flex-col justify-between h-full p-4 focus:outline-none focus:ring-2 focus:ring-sky-500/50 rounded-2xl"
+        className="m3-simple-tile wave"
+        title={`${app.name} (${security.badge})`}
       >
-        <div className="flex items-start gap-3.5">
-          <AppIcon icon={app.icon} name={app.name} size="md" />
-
-          <div className="min-w-0 flex-1 pr-6">
-            <div className="flex items-center gap-1.5">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors">
-                {app.name}
-              </h3>
-              <ExternalLink className="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
-            </div>
-
-            <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-              {app.description || app.category || 'Application hébergée'}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between gap-2">
-          {/* Status indicator */}
-          <div className="inline-flex items-center gap-1.5 text-xs">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isChecking
-                  ? 'bg-slate-400 animate-pulse'
-                  : isOnline
-                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]'
-                    : 'bg-rose-500'
-              }`}
-            />
-            <span
-              className={`font-medium ${
-                isChecking
-                  ? 'text-slate-400'
-                  : isOnline
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              {isChecking ? 'Vérification...' : isOnline ? 'En ligne' : 'Hors ligne'}
-            </span>
-            {isOnline && status?.latencyMs !== null && status?.latencyMs !== undefined && (
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                · {status.latencyMs} ms
-              </span>
-            )}
-          </div>
-
-          {/* Port & Tailscale HTTPS badges */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {app.tailscaleHttpsPort && (
-              <span
-                title={`Accessible en HTTPS Tailscale sur le port ${app.tailscaleHttpsPort}`}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-mono bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 tabular-nums"
-              >
-                <Lock className="w-2.5 h-2.5" />
-                {app.tailscaleHttpsPort}
-              </span>
-            )}
-            {app.port ? (
-              <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-white/10 tabular-nums">
-                :{app.port}
-              </span>
-            ) : (
-              <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                URL
-              </span>
-            )}
-          </div>
+        <span
+          className={`m3-status-pip ${
+            isChecking ? '' : isOnline ? 'online' : 'offline'
+          }`}
+        />
+        <AppIcon icon={app.icon} name={app.name} size="lg" />
+        <div
+          style={{
+            fontWeight: 600,
+            fontSize: '0.95rem',
+            textAlign: 'center',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            width: '100%',
+          }}
+        >
+          {app.name}
         </div>
       </a>
+    );
+  }
 
-      {/* Action buttons (visible in editMode or on desktop hover) */}
-      <div
-        className={`absolute top-3 right-3 flex items-center gap-1 transition-opacity ${
-          editMode ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onEdit(app);
-          }}
-          title="Modifier"
-          className="p-1.5 rounded-lg bg-white/95 dark:bg-slate-800/95 hover:bg-sky-50 dark:hover:bg-sky-500/20 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 border border-slate-200 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
-        >
-          <Pencil className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onDelete(app);
-          }}
-          title="Supprimer"
-          className="p-1.5 rounded-lg bg-white/95 dark:bg-slate-800/95 hover:bg-rose-50 dark:hover:bg-rose-500/20 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+  // Complete Mode Card (Full details, HTTPS proxy chip, latency, Edit/Delete)
+  return (
+    <article className={`m3-glass-card m3-full-card ${!security.httpsReady ? 'is-disabled' : ''}`}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', minWidth: 0, flex: 1 }}>
+          <AppIcon icon={app.icon} name={app.name} size="md" />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {security.httpsReady ? (
+                <a
+                  href={security.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '0.98rem',
+                    color: 'var(--on-surface)',
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <span>{app.name}</span>
+                  <ExternalLink size={13} style={{ opacity: 0.6 }} />
+                </a>
+              ) : (
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '0.98rem',
+                    opacity: 0.65,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {app.name}
+                </span>
+              )}
+            </div>
+            <div
+              style={{
+                fontSize: '0.79rem',
+                opacity: 0.72,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                marginTop: 2,
+              }}
+            >
+              {app.description || app.category || 'Service hébergé'}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button
+            type="button"
+            className="circle small transparent"
+            title="Modifier l’application"
+            onClick={() => onEdit(app)}
+          >
+            <Pencil size={15} />
+          </button>
+          <button
+            type="button"
+            className="circle small transparent"
+            title="Supprimer l’application"
+            onClick={() => onDelete(app)}
+            style={{ color: 'var(--error)' }}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </div>
-    </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.5rem',
+          paddingTop: '0.75rem',
+          borderTop: '1px solid color-mix(in srgb, var(--outline-variant) 38%, transparent)',
+        }}
+      >
+        {/* Local health */}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem' }}>
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 99,
+              background: isChecking ? '#94a3b8' : isOnline ? '#22c55e' : '#ef4444',
+            }}
+          />
+          <span style={{ fontWeight: 600 }}>
+            {isChecking ? 'Vérification...' : isOnline ? 'Service actif' : 'Hors ligne'}
+          </span>
+          {isOnline && status?.latencyMs !== null && status?.latencyMs !== undefined && (
+            <span className="tabular-nums" style={{ opacity: 0.6 }}>
+              · {status.latencyMs} ms
+            </span>
+          )}
+        </div>
+
+        {/* HTTPS Proxy Badge or 1-click Create HTTPS Proxy */}
+        {security.httpsReady ? (
+          <a
+            href={security.href}
+            target="_blank"
+            rel="noreferrer"
+            className="chip small round"
+            style={{
+              margin: 0,
+              textDecoration: 'none',
+              background: 'var(--primary-container)',
+              color: 'var(--on-primary-container)',
+              border: 'none',
+              fontWeight: 600,
+            }}
+            title={`Ouverture sécurisée via ${security.href}`}
+          >
+            <Lock size={12} />
+            <span className="mono tabular-nums">{security.badge}</span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            className="small round tonal"
+            onClick={() => onRequestProxy(app)}
+            style={{ margin: 0, height: '1.85rem', padding: '0 0.7rem', fontSize: '0.75rem' }}
+            title="Cette application n’a pas de HTTPS et est désactivée. Cliquez pour créer un proxy HTTPS Tailscale."
+          >
+            <Plus size={13} />
+            <span>Créer proxy HTTPS</span>
+          </button>
+        )}
+      </div>
+    </article>
   );
 }

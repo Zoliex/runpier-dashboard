@@ -11,11 +11,12 @@ import {
   Copy,
   Check,
   Clock,
-  Network,
+  SlidersHorizontal,
   Laptop,
   Smartphone,
   Server,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { formatBytes, formatUptime } from '../utils/format.js';
 
@@ -23,8 +24,7 @@ function CopyChip({ label, value }) {
   const [copied, setCopied] = useState(false);
   if (!value) return null;
 
-  const handleCopy = async (e) => {
-    e.stopPropagation();
+  const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
@@ -37,346 +37,346 @@ function CopyChip({ label, value }) {
   return (
     <button
       type="button"
+      className="chip small round"
       onClick={handleCopy}
       title={`Copier ${value}`}
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-mono bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-white/10 transition-colors cursor-pointer"
+      style={{ margin: 0 }}
     >
-      {label && <span className="text-slate-400 dark:text-slate-500 font-sans">{label}</span>}
-      <span className="tabular-nums">{value}</span>
-      {copied ? (
-        <Check className="w-3 h-3 text-emerald-500" />
-      ) : (
-        <Copy className="w-3 h-3 text-slate-400 opacity-75" />
-      )}
+      {label && <span style={{ opacity: 0.6 }}>{label}</span>}
+      <span className="mono tabular-nums">{value}</span>
+      {copied ? <Check size={12} /> : <Copy size={12} style={{ opacity: 0.65 }} />}
     </button>
   );
 }
 
-function MetricBar({ percent, colorClass = 'bg-sky-500' }) {
-  const clamped = Math.max(0, Math.min(100, percent || 0));
-  return (
-    <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden mt-2">
-      <div
-        className={`h-full rounded-full transition-all duration-500 ${colorClass}`}
-        style={{ width: `${clamped}%` }}
-      />
-    </div>
-  );
-}
-
-function PeerOsIcon({ os }) {
+function PeerIcon({ os }) {
   const lower = String(os || '').toLowerCase();
-  if (lower.includes('android') || lower.includes('ios')) {
-    return <Smartphone className="w-3.5 h-3.5 text-slate-400" />;
-  }
-  if (lower.includes('linux')) {
-    return <Server className="w-3.5 h-3.5 text-slate-400" />;
-  }
-  return <Laptop className="w-3.5 h-3.5 text-slate-400" />;
+  if (lower.includes('android') || lower.includes('ios')) return <Smartphone size={14} />;
+  if (lower.includes('linux')) return <Server size={14} />;
+  return <Laptop size={14} />;
 }
 
-export default function SystemPanels({ system, tailscale }) {
+export default function SystemPanels({ system, tailscale, onOpenProxyManager }) {
   const [showPeers, setShowPeers] = useState(false);
 
   const cpuPct = system?.cpu?.percent ?? 0;
   const tempC = system?.cpu?.tempC;
   const memPct = system?.memory?.percent ?? 0;
   const diskPct = system?.disk?.percent ?? 0;
-
-  const tempColor =
-    tempC === null || tempC === undefined
-      ? 'text-slate-400'
-      : tempC >= 75
-        ? 'text-rose-500'
-        : tempC >= 62
-          ? 'text-amber-500'
-          : 'text-emerald-500';
-
-  const tempBarColor =
-    tempC === null || tempC === undefined
-      ? 'bg-slate-400'
-      : tempC >= 75
-        ? 'bg-rose-500'
-        : tempC >= 62
-          ? 'bg-amber-500'
-          : 'bg-emerald-500';
-
   const lanIp = system?.network?.lanIps?.[0] || null;
   const tsOnline = Boolean(tailscale?.running && tailscale?.self?.online);
+  const serveCount = tailscale?.serve?.length || 0;
 
   return (
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Raspberry Pi 4 Telemetry Card */}
-      <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900/75 border border-slate-200/80 dark:border-white/10 p-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/5">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-rose-500/10 text-rose-500 border border-rose-500/20">
-              <Cpu className="w-4 h-4" />
-            </span>
+    <section className="m3-telemetry-grid">
+      {/* Raspberry Pi 4 Telemetry */}
+      <article className="m3-glass-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--primary-container)',
+                color: 'var(--on-primary-container)',
+              }}
+            >
+              <Cpu size={19} />
+            </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.98rem' }}>
                   {system?.hostname || 'Raspberry Pi 4'}
-                </h2>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                </span>
+                <span
+                  className="chip small round"
+                  style={{
+                    margin: 0,
+                    height: '1.45rem',
+                    fontSize: '0.72rem',
+                    background: 'color-mix(in srgb, #22c55e 18%, transparent)',
+                    color: '#22c55e',
+                    border: 'none',
+                  }}
+                >
                   Actif
                 </span>
                 {system?.cpu?.throttle && !system.cpu.throttle.healthy && (
                   <span
-                    title={`Flag alimentation/thermique : ${system.cpu.throttle.raw}`}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
+                    className="chip small round"
+                    title={`Alimentation : ${system.cpu.throttle.raw}`}
+                    style={{ margin: 0, height: '1.45rem', color: 'var(--error)' }}
                   >
-                    <AlertTriangle className="w-3 h-3" />
-                    Sous-tension
+                    <AlertTriangle size={12} />
+                    <span>Sous-tension</span>
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-xs sm:max-w-md">
-                {system?.model || 'Chargement du matériel...'}
-              </p>
+              <div style={{ fontSize: '0.77rem', opacity: 0.72 }}>
+                {system?.model || 'Chargement matériel...'}
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
             {lanIp && <CopyChip label="LAN" value={lanIp} />}
-            <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <Clock className="w-3.5 h-3.5" />
+            <span
+              className="tabular-nums"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.78rem',
+                opacity: 0.75,
+              }}
+            >
+              <Clock size={14} />
               {formatUptime(system?.uptimeSeconds)}
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3">
-          {/* CPU */}
-          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 p-3 border border-slate-200/60 dark:border-white/5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <div className="m3-metrics-row">
+          <div className="m3-metric-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', opacity: 0.75 }}>
               <span>CPU</span>
-              <Cpu className="w-3.5 h-3.5 text-sky-500" />
+              <Cpu size={14} />
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-lg font-semibold text-slate-900 dark:text-white tabular-nums">
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 4 }}>
+              <strong className="tabular-nums" style={{ fontSize: '1.15rem' }}>
                 {cpuPct.toFixed(1)}%
-              </span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                {system?.cpu?.cores || 4} cœurs
-              </span>
+              </strong>
+              <span style={{ fontSize: '0.7rem', opacity: 0.65 }}>{system?.cpu?.cores || 4} cœurs</span>
             </div>
-            <MetricBar
-              percent={cpuPct}
-              colorClass={cpuPct > 85 ? 'bg-rose-500' : cpuPct > 65 ? 'bg-amber-500' : 'bg-sky-500'}
-            />
+            <progress value={cpuPct} max="100" style={{ marginTop: 8 }} />
           </div>
 
-          {/* Température */}
-          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 p-3 border border-slate-200/60 dark:border-white/5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div className="m3-metric-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', opacity: 0.75 }}>
               <span>Température</span>
-              <Thermometer className={`w-3.5 h-3.5 ${tempColor}`} />
+              <Thermometer size={14} />
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-lg font-semibold text-slate-900 dark:text-white tabular-nums">
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 4 }}>
+              <strong className="tabular-nums" style={{ fontSize: '1.15rem' }}>
                 {tempC !== null && tempC !== undefined ? `${tempC.toFixed(1)}°C` : 'N/A'}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {tempC === null || tempC === undefined
-                  ? 'Hôte local'
-                  : tempC >= 75
-                    ? 'Chaud'
-                    : tempC >= 62
-                      ? 'Modéré'
-                      : 'Optimal'}
+              </strong>
+              <span style={{ fontSize: '0.7rem', opacity: 0.65 }}>
+                {tempC === null || tempC === undefined ? 'Hôte' : tempC >= 72 ? 'Chaud' : 'Optimal'}
               </span>
             </div>
-            <MetricBar
-              percent={tempC ? Math.min(100, Math.max(5, ((tempC - 25) / 60) * 100)) : 0}
-              colorClass={tempBarColor}
+            <progress
+              value={tempC ? Math.min(100, Math.max(8, ((tempC - 25) / 60) * 100)) : 0}
+              max="100"
+              style={{ marginTop: 8 }}
             />
           </div>
 
-          {/* RAM */}
-          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 p-3 border border-slate-200/60 dark:border-white/5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div className="m3-metric-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', opacity: 0.75 }}>
               <span>RAM</span>
-              <MemoryStick className="w-3.5 h-3.5 text-indigo-500" />
+              <MemoryStick size={14} />
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-lg font-semibold text-slate-900 dark:text-white tabular-nums">
+            <div style={{ marginTop: 4 }}>
+              <strong className="tabular-nums" style={{ fontSize: '1.15rem', display: 'block', lineHeight: 1.2 }}>
                 {memPct.toFixed(0)}%
-              </span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
+              </strong>
+              <span className="tabular-nums" style={{ fontSize: '0.7rem', opacity: 0.65 }}>
                 {formatBytes(system?.memory?.usedBytes)} / {formatBytes(system?.memory?.totalBytes)}
               </span>
             </div>
-            <MetricBar
-              percent={memPct}
-              colorClass={memPct > 88 ? 'bg-rose-500' : memPct > 72 ? 'bg-amber-500' : 'bg-indigo-500'}
-            />
+            <progress value={memPct} max="100" style={{ marginTop: 6 }} />
           </div>
 
-          {/* Stockage */}
-          <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/45 p-3 border border-slate-200/60 dark:border-white/5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div className="m3-metric-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', opacity: 0.75 }}>
               <span>Stockage</span>
-              <HardDrive className="w-3.5 h-3.5 text-emerald-500" />
+              <HardDrive size={14} />
             </div>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-lg font-semibold text-slate-900 dark:text-white tabular-nums">
+            <div style={{ marginTop: 4 }}>
+              <strong className="tabular-nums" style={{ fontSize: '1.15rem', display: 'block', lineHeight: 1.2 }}>
                 {diskPct.toFixed(0)}%
-              </span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
+              </strong>
+              <span className="tabular-nums" style={{ fontSize: '0.7rem', opacity: 0.65 }}>
                 {formatBytes(system?.disk?.usedBytes)} / {formatBytes(system?.disk?.totalBytes)}
               </span>
             </div>
-            <MetricBar
-              percent={diskPct}
-              colorClass={diskPct > 90 ? 'bg-rose-500' : diskPct > 78 ? 'bg-amber-500' : 'bg-emerald-500'}
-            />
+            <progress value={diskPct} max="100" style={{ marginTop: 6 }} />
           </div>
         </div>
-      </div>
+      </article>
 
-      {/* Tailscale Status Card */}
-      <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900/75 border border-slate-200/80 dark:border-white/10 p-4 shadow-xs flex flex-col justify-between">
+      {/* Tailscale & HTTPS Proxies Card */}
+      <article
+        className="m3-glass-card"
+        style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+      >
         <div>
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/5">
-            <div className="flex items-center gap-2.5">
-              <span
-                className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border ${
-                  tsOnline
-                    ? 'bg-sky-500/10 text-sky-500 border-sky-500/20'
-                    : 'bg-slate-500/10 text-slate-400 border-slate-500/20'
-                }`}
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.65rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 14,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--secondary-container)',
+                  color: 'var(--on-secondary-container)',
+                }}
               >
-                {tsOnline ? <ShieldCheck className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}
-              </span>
+                {tsOnline ? <ShieldCheck size={19} /> : <ShieldOff size={19} />}
+              </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Tailscale
-                  </h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ fontWeight: 700, fontSize: '0.98rem' }}>Tailscale HTTPS</span>
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                      tsOnline
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                        : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20'
-                    }`}
+                    className="chip small round"
+                    style={{
+                      margin: 0,
+                      height: '1.45rem',
+                      fontSize: '0.72rem',
+                      background: tsOnline
+                        ? 'color-mix(in srgb, #22c55e 18%, transparent)'
+                        : 'var(--error-container)',
+                      color: tsOnline ? '#22c55e' : 'var(--on-error-container)',
+                      border: 'none',
+                    }}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        tsOnline ? 'bg-emerald-500' : 'bg-rose-500'
-                      }`}
-                    />
-                    {tsOnline ? 'Connecté' : tailscale?.backendState || 'Hors ligne'}
+                    {tsOnline ? 'Connecté' : 'Hors ligne'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[260px]">
-                  {tailscale?.self?.dnsName || tailscale?.tailnetName || 'Réseau Mesh VPN'}
-                </p>
+                <div className="mono" style={{ fontSize: '0.75rem', opacity: 0.72 }}>
+                  {tailscale?.self?.dnsName || 'Tailnet Mesh'}
+                </div>
               </div>
             </div>
 
             {tailscale?.self?.ipv4 && <CopyChip label="TS" value={tailscale.self.ipv4} />}
           </div>
 
-          <div className="pt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-4">
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              marginTop: '1.05rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
               <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">Pairs actifs</div>
-                <div className="text-base font-semibold text-slate-900 dark:text-white tabular-nums">
-                  {tailscale?.peersSummary?.online ?? 0}
-                  <span className="text-xs font-normal text-slate-400">
-                    {' '}
-                    / {tailscale?.peersSummary?.total ?? 0} appareils
-                  </span>
+                <div style={{ fontSize: '0.72rem', opacity: 0.68 }}>Proxies HTTPS</div>
+                <div className="tabular-nums" style={{ fontWeight: 700, fontSize: '1.08rem' }}>
+                  {serveCount}{' '}
+                  <span style={{ fontWeight: 400, fontSize: '0.76rem', opacity: 0.7 }}>actifs</span>
                 </div>
               </div>
 
-              {tailscale?.serve?.length > 0 && (
-                <div className="pl-4 border-l border-slate-200 dark:border-white/10">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">HTTPS Serve</div>
-                  <div className="text-base font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
-                    {tailscale.serve.length}{' '}
-                    <span className="text-xs font-normal text-slate-400">routes</span>
-                  </div>
+              <div>
+                <div style={{ fontSize: '0.72rem', opacity: 0.68 }}>Appareils</div>
+                <div className="tabular-nums" style={{ fontWeight: 700, fontSize: '1.08rem' }}>
+                  {tailscale?.peersSummary?.online ?? 0}
+                  <span style={{ fontWeight: 400, fontSize: '0.76rem', opacity: 0.7 }}>
+                    /{tailscale?.peersSummary?.total ?? 0}
+                  </span>
                 </div>
-              )}
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowPeers((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-            >
-              <Network className="w-3.5 h-3.5 text-sky-500" />
-              Détails réseau
-              {showPeers ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <button
+                type="button"
+                className="small round tonal"
+                onClick={onOpenProxyManager}
+                style={{ margin: 0 }}
+              >
+                <Lock size={14} />
+                <span>Proxies</span>
+              </button>
+
+              <button
+                type="button"
+                className="small round border"
+                onClick={() => setShowPeers((v) => !v)}
+                style={{ margin: 0 }}
+                title="Voir les appareils Tailscale"
+              >
+                <SlidersHorizontal size={14} />
+                {showPeers ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+            </div>
           </div>
         </div>
 
         {showPeers && (
-          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/10 space-y-2.5 max-h-52 overflow-y-auto pr-1">
-            {tailscale?.serve?.length > 0 && (
-              <div className="space-y-1">
-                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  Proxies HTTPS Tailscale Serve
+          <div
+            style={{
+              marginTop: '0.9rem',
+              paddingTop: '0.75rem',
+              borderTop: '1px solid color-mix(in srgb, var(--outline-variant) 40%, transparent)',
+              maxHeight: 165,
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.35rem',
+            }}
+          >
+            {tailscale?.peers?.map((peer) => (
+              <div
+                key={peer.id || peer.ip}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0.38rem 0.6rem',
+                  borderRadius: 12,
+                  background: 'color-mix(in srgb, var(--surface-container-high) 65%, transparent)',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 99,
+                      background: peer.online ? '#22c55e' : '#64748b',
+                    }}
+                  />
+                  <PeerIcon os={peer.os} />
+                  <span style={{ fontWeight: 600 }}>{peer.hostName}</span>
+                  <span style={{ opacity: 0.55, fontSize: '0.72rem' }}>{peer.os}</span>
                 </div>
-                {tailscale.serve.map((srv) => (
-                  <div
-                    key={srv.endpoint}
-                    className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-sky-500/5 border border-sky-500/15"
-                  >
-                    <a
-                      href={srv.endpoint}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono text-sky-600 dark:text-sky-400 hover:underline truncate"
-                    >
-                      {srv.endpoint.replace('https://', '')}
-                    </a>
-                    <span className="font-mono text-[11px] text-slate-400 shrink-0">
-                      → {srv.target.replace('http://127.0.0.1', '')}
-                    </span>
-                  </div>
-                ))}
+                <span className="mono tabular-nums" style={{ opacity: 0.75, fontSize: '0.74rem' }}>
+                  {peer.ip}
+                </span>
               </div>
-            )}
-
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Appareils du Tailnet
-              </div>
-              {tailscale?.peers?.length ? (
-                tailscale.peers.map((peer) => (
-                  <div
-                    key={peer.id || peer.ip}
-                    className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-slate-50 dark:bg-slate-800/50"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          peer.online ? 'bg-emerald-500' : 'bg-slate-400/50'
-                        }`}
-                      />
-                      <PeerOsIcon os={peer.os} />
-                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {peer.hostName}
-                      </span>
-                      <span className="text-[11px] text-slate-400 hidden sm:inline">{peer.os}</span>
-                    </div>
-                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {peer.ip}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div className="text-xs text-slate-400 py-1">Aucun pair détecté.</div>
-              )}
-            </div>
+            ))}
           </div>
         )}
-      </div>
+      </article>
     </section>
   );
 }
