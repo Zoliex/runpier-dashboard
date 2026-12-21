@@ -1,5 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import 'beercss';
+import 'material-dynamic-colors';
 import './index.css';
 import App from './App.jsx';
 

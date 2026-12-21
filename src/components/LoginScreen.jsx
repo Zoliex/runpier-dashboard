@@ -1,8 +1,17 @@
 import { useState } from 'react';
-import { Lock, User, Eye, EyeOff, ShieldCheck, Loader2, AlertCircle } from 'lucide-react';
+import {
+  Lock,
+  User,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Loader2,
+  AlertCircle,
+  Users,
+} from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 
-export function RunpierBrandLogo({ size = 36 }) {
+export function RunpierBrandLogo({ size = 38 }) {
   return (
     <svg
       width={size}
@@ -10,31 +19,35 @@ export function RunpierBrandLogo({ size = 36 }) {
       viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className="shrink-0"
+      style={{ flexShrink: 0 }}
     >
-      <rect width="64" height="64" rx="15" fill="#0F172A" />
+      <rect width="64" height="64" rx="15" style={{ fill: '#0F172A' }} />
       <rect
         x="2"
         y="2"
         width="60"
         height="60"
         rx="13"
-        stroke="#38BDF8"
-        strokeOpacity="0.32"
-        strokeWidth="2"
+        style={{ fill: 'none', stroke: '#38BDF8', strokeOpacity: 0.34, strokeWidth: 2 }}
       />
-      <rect x="14" y="14" width="15" height="15" rx="3.5" fill="#38BDF8" />
-      <rect x="35" y="14" width="15" height="15" rx="3.5" fill="#10B981" />
-      <rect x="14" y="35" width="15" height="15" rx="3.5" fill="#818CF8" />
-      <circle cx="42.5" cy="42.5" r="7.5" fill="#F43F5E" />
+      <rect x="14" y="14" width="15" height="15" rx="3.5" style={{ fill: '#38BDF8' }} />
+      <rect x="35" y="14" width="15" height="15" rx="3.5" style={{ fill: '#10B981' }} />
+      <rect x="14" y="35" width="15" height="15" rx="3.5" style={{ fill: '#818CF8' }} />
+      <circle cx="42.5" cy="42.5" r="7.5" style={{ fill: '#F43F5E' }} />
     </svg>
   );
 }
 
-export default function LoginScreen({ initialized, onAuthenticated }) {
+export default function LoginScreen({
+  initialized,
+  allowGuestSimple,
+  onAuthenticated,
+  onEnterAsGuest,
+}) {
   const [username, setUsername] = useState(initialized ? '' : 'enzo');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [enableGuest, setEnableGuest] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,11 +72,19 @@ export default function LoginScreen({ initialized, onAuthenticated }) {
     setBusy(true);
     try {
       const endpoint = isSetup ? '/api/auth/setup' : '/api/auth/login';
+      const payload = isSetup
+        ? { username: username.trim(), password, allowGuestSimple: enableGuest }
+        : { username: username.trim(), password };
       const data = await apiFetch(endpoint, {
         method: 'POST',
-        body: { username: username.trim(), password },
+        body: payload,
       });
-      onAuthenticated(data.username);
+      onAuthenticated({
+        userId: data.userId,
+        username: data.username,
+        role: data.role,
+        allowGuestSimple: isSetup ? enableGuest : allowGuestSimple,
+      });
     } catch (err) {
       setError(err.message || 'Échec d’authentification.');
     } finally {
@@ -72,37 +93,75 @@ export default function LoginScreen({ initialized, onAuthenticated }) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white/85 dark:bg-slate-900/85 backdrop-blur-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl p-6 sm:p-8 space-y-6">
-        {/* Header */}
-        <div className="flex flex-col items-center text-center space-y-2.5">
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '1.25rem',
+      }}
+    >
+      <article
+        className="m3-glass-card"
+        style={{
+          width: '100%',
+          maxWidth: 440,
+          padding: '2rem 1.85rem !important',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.35)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            gap: '0.6rem',
+            marginBottom: '1.35rem',
+          }}
+        >
           <RunpierBrandLogo size={48} />
           <div>
-            <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+            <h5 style={{ margin: 0, fontWeight: 700, fontSize: '1.2rem' }}>
               {isSetup ? 'Initialisation de Runpier' : 'Connexion à Runpier'}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            </h5>
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.8rem', opacity: 0.74 }}>
               {isSetup
-                ? 'Créez votre compte administrateur chiffré (Scrypt + session HttpOnly).'
-                : 'Accès sécurisé à votre portail et à l’administration du Raspberry Pi 4.'}
+                ? 'Créez le premier compte administrateur chiffré (Scrypt + HttpOnly).'
+                : 'Accédez à vos applications et à l’administration du Raspberry Pi 4.'}
             </p>
           </div>
         </div>
 
         {error && (
-          <div className="flex items-start gap-2.5 p-3 rounded-xl text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div
+            style={{
+              padding: '0.75rem 0.95rem',
+              borderRadius: 16,
+              marginBottom: '1rem',
+              background: 'var(--error-container)',
+              color: 'var(--on-error-container)',
+              fontSize: '0.81rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <AlertCircle size={16} />
             <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.8, marginBottom: 4 }}>
               Identifiant
             </label>
-            <div className="relative">
-              <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <div className="field border round small prefix" style={{ margin: 0 }}>
+              <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <User size={15} />
+              </i>
               <input
                 type="text"
                 required
@@ -111,72 +170,148 @@ export default function LoginScreen({ initialized, onAuthenticated }) {
                 placeholder="enzo"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.8, marginBottom: 4 }}>
               Mot de passe {isSetup && '(10 caractères min.)'}
             </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                autoComplete={isSetup ? 'new-password' : 'current-password'}
-                placeholder="••••••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-10 pr-10 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
+            <div style={{ position: 'relative' }}>
+              <div className="field border round small prefix" style={{ margin: 0 }}>
+                <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Lock size={15} />
+                </i>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete={isSetup ? 'new-password' : 'current-password'}
+                  placeholder="••••••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  style={{ paddingRight: '2.6rem' }}
+                />
+              </div>
               <button
                 type="button"
                 tabIndex={-1}
+                className="circle small transparent"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                style={{
+                  position: 'absolute',
+                  right: 6,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  margin: 0,
+                  zIndex: 12,
+                }}
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
           </div>
 
           {isSetup && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Confirmer le mot de passe
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  autoComplete="new-password"
-                  placeholder="••••••••••••"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl text-sm bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                />
+            <>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.76rem', opacity: 0.8, marginBottom: 4 }}>
+                  Confirmer le mot de passe
+                </label>
+                <div className="field border round small prefix" style={{ margin: 0 }}>
+                  <i style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Lock size={15} />
+                  </i>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="••••••••••••"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 16,
+                  background: 'var(--surface-container)',
+                }}
+              >
+                <div style={{ fontSize: '0.78rem' }}>
+                  <div style={{ fontWeight: 600 }}>Autoriser l’accès Invité</div>
+                  <div style={{ fontSize: '0.71rem', opacity: 0.72 }}>
+                    Accès en lecture seule au dashboard simple
+                  </div>
+                </div>
+                <label className="m3-switch" style={{ margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={enableGuest}
+                    onChange={(e) => setEnableGuest(e.target.checked)}
+                  />
+                  <span className="m3-switch-track" />
+                </label>
+              </div>
+            </>
           )}
 
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold btn-accent shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="fill round"
+            style={{
+              margin: '0.2rem 0 0',
+              width: '100%',
+              boxSizing: 'border-box',
+              height: '2.65rem',
+            }}
           >
-            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            {busy && <Loader2 size={16} className="spin" />}
             <span>{isSetup ? 'Activer le compte administrateur' : 'Se connecter'}</span>
           </button>
+
+          {!isSetup && allowGuestSimple && (
+            <button
+              type="button"
+              onClick={onEnterAsGuest}
+              className="tonal round"
+              style={{
+                margin: 0,
+                width: '100%',
+                boxSizing: 'border-box',
+                height: '2.55rem',
+              }}
+            >
+              <Users size={16} />
+              <span>Continuer en tant qu’invité (Dashboard simple)</span>
+            </button>
+          )}
         </form>
 
-        <div className="pt-3 border-t border-slate-200/70 dark:border-white/8 flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          <span>Protection Scrypt · Anti-Bruteforce · Cookie HttpOnly Strict</span>
+        <div
+          style={{
+            marginTop: '1.25rem',
+            paddingTop: '0.9rem',
+            borderTop: '1px solid color-mix(in srgb, var(--outline-variant) 42%, transparent)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.45rem',
+            fontSize: '0.72rem',
+            opacity: 0.72,
+          }}
+        >
+          <ShieldCheck size={14} style={{ color: '#22c55e' }} />
+          <span>Scrypt N=16384 · Anti-Bruteforce · Session HttpOnly Strict</span>
         </div>
-      </div>
+      </article>
     </div>
   );
 }

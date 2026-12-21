@@ -3,11 +3,16 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  readAuthRecord,
+  readAuthConfig,
   verifySessionFromRequest,
   initializeAdminAccount,
   authenticateCredentials,
-  updateAdminCredentials,
+  updateOwnPassword,
+  listUsersForAdmin,
+  updateGuestSetting,
+  createUserByAdmin,
+  updateUserByAdmin,
+  deleteUserByAdmin,
   createSession,
   setSessionCookie,
   clearSessionCookie,
@@ -17,6 +22,7 @@ import {
   securityHeadersMiddleware,
   csrfProtectionMiddleware,
   requireAuthMiddleware,
+  requireAdminMiddleware,
 } from './auth.js';
 import {
   readStore,
@@ -41,11 +47,21 @@ import {
   listDockerContainers,
   performDockerAction,
   getDockerContainerLogs,
+  readDockerStackFile,
+  writeDockerStackFile,
+  createNewDockerStack,
+  startDockerUpdateJob,
+  getDockerJobStatus,
 } from './docker.js';
 import {
   listSanitizedPm2Processes,
   performPm2Action,
   getPm2ProcessLogs,
+  savePm2Dump,
+  readPm2ConfigFile,
+  writePm2ConfigFile,
+  startPm2GitUpdateJob,
+  getPm2JobStatus,
 } from './pm2.js';
 import {
   checkSystemUpdates,
@@ -66,18 +82,21 @@ app.use(express.json({ limit: '256kb' }));
 app.use('/api', csrfProtectionMiddleware);
 
 // =========================================================
-// PUBLIC AUTHENTICATION ENDPOINTS
+// PUBLIC AUTH & GUEST SIMPLE-VIEW ENDPOINTS
 // =========================================================
 app.get('/api/auth/status', async (req, res) => {
   try {
-    const [record, verified] = await Promise.all([
-      readAuthRecord(),
+    const [cfg, verified] = await Promise.all([
+      readAuthConfig(),
       verifySessionFromRequest(req),
     ]);
     res.json({
-      initialized: Boolean(record),
+      initialized: cfg.users.length > 0,
       authenticated: Boolean(verified),
+      userId: verified ? verified.session.userId : null,
       username: verified ? verified.session.username : null,
+      role: verified ? verified.session.role : null,
+      allowGuestSimple: cfg.allowGuestSimple,
     });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Erreur serveur' });
@@ -86,11 +105,20 @@ app.get('/api/auth/status', async (req, res) => {
 
 app.post('/api/auth/setup', async (req, res) => {
   try {
-    const { username, password } = req.body || {};
-    const created = await initializeAdminAccount({ username, password });
-    const token = await createSession(req, created.username);
+    const { username, password, allowGuestSimple } = req.body || {};
+    const created = await initializeAdminAccount({
+      username,
+      password,
+      allowGuestSimple: allowGuestSimple !== undefined ? Boolean(allowGuestSimple) : true,
+    });
+    const token = await createSession(req, created);
     setSessionCookie(req, res, token);
-    res.status(201).json({ authenticated: true, username: created.username });
+    res.status(201).json({
+      authenticated: true,
+      userId: created.id,
+      username: created.username,
+      role: created.role,
+    });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Impossible de créer le compte.' });
   }
@@ -100,9 +128,14 @@ app.post('/api/auth/login', async (req, res) => {
   try {
     const { username, password } = req.body || {};
     const user = await authenticateCredentials(req, { username, password });
-    const token = await createSession(req, user.username);
+    const token = await createSession(req, user);
     setSessionCookie(req, res, token);
-    res.json({ authenticated: true, username: user.username });
+    res.json({
+      authenticated: true,
+      userId: user.id,
+      username: user.username,
+      role: user.role,
+    });
   } catch (err) {
     res.status(err.statusCode || 401).json({ error: err.message || 'Échec de connexion.' });
   }
@@ -118,22 +151,108 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
+/**
+ * Sanitized read-only Simple Dashboard data for authenticated `viewer` users
+ * OR unauthenticated Guests when `allowGuestSimple === true`.
+ * Never leaks host telemetry, LAN IPs, Tailscale peers, Docker, PM2, or internal ports.
+ */
+app.get('/api/public/simple', async (req, res) => {
+  try {
+    const [cfg, verified] = await Promise.all([
+      readAuthConfig(),
+      verifySessionFromRequest(req),
+    ]);
+
+    if (!verified && (!cfg.users.length || !cfg.allowGuestSimple)) {
+      res.status(401).json({ error: 'Accès invité désactivé. Authentification requise.' });
+      return;
+    }
+
+    const [store, ts] = await Promise.all([readStore(), getTailscaleStatus()]);
+    const health = await checkAllAppsHealth(store.apps);
+
+    res.json({
+      apps: store.apps,
+      health,
+      tailscale: {
+        running: ts.running,
+        self: { dnsName: ts.self?.dnsName || '' },
+        serve: (ts.serve || []).map((s) => ({
+          httpsPort: s.httpsPort,
+          targetPort: s.targetPort,
+          endpoint: s.endpoint,
+        })),
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Erreur serveur' });
+  }
+});
+
 // =========================================================
-// PROTECTED API ENDPOINTS (AUTHENTICATION MANDATORY)
+// AUTHENTICATED ENDPOINTS (ALL LOGGED-IN USERS)
 // =========================================================
 app.use('/api', requireAuthMiddleware);
 
 app.put('/api/auth/password', async (req, res) => {
   try {
-    const { currentPassword, newUsername, newPassword } = req.body || {};
-    const updated = await updateAdminCredentials({
+    const { currentPassword, newPassword } = req.body || {};
+    const updated = await updateOwnPassword(req.auth.userId, {
       currentPassword,
-      newUsername,
       newPassword,
     });
     res.json({ updated: true, username: updated.username });
   } catch (err) {
     res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+// =========================================================
+// ADMIN-ONLY ENDPOINTS (STRICT RBAC: role === 'admin')
+// =========================================================
+app.use('/api', requireAdminMiddleware);
+
+// Users & Guest Access Management
+app.get('/api/users', async (_req, res) => {
+  try {
+    res.json(await listUsersForAdmin());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/users/settings', async (req, res) => {
+  try {
+    const { allowGuestSimple } = req.body || {};
+    res.json(await updateGuestSetting(allowGuestSimple));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/users', async (req, res) => {
+  try {
+    const { username, password, role } = req.body || {};
+    res.status(201).json(await createUserByAdmin({ username, password, role }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/users/:id', async (req, res) => {
+  try {
+    const { username, role, newPassword } = req.body || {};
+    res.json(await updateUserByAdmin(req.params.id, { username, role, newPassword }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/users/:id', async (req, res) => {
+  try {
+    res.json(await deleteUserByAdmin(req.params.id, req.auth.userId));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -382,12 +501,56 @@ app.post('/api/discover/ignore', async (req, res) => {
   }
 });
 
-// Docker Management
+// Docker Management, Image Updates & Compose Config Editor
 app.get('/api/docker/containers', async (_req, res) => {
   try {
     res.json(await listDockerContainers());
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/docker/job', (_req, res) => {
+  res.json({ job: getDockerJobStatus() });
+});
+
+app.post('/api/docker/update', (req, res) => {
+  try {
+    const { projectName } = req.body || {};
+    res.json({ job: startDockerUpdateJob({ projectName: projectName || null, pullImages: true }) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/docker/stacks', async (req, res) => {
+  try {
+    const { projectName, composeContent, envContent } = req.body || {};
+    res.status(201).json(await createNewDockerStack({ projectName, composeContent, envContent }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/docker/stacks/:project/file', async (req, res) => {
+  try {
+    const fileName = String(req.query.name || 'docker-compose.yml');
+    res.json(await readDockerStackFile(req.params.project, fileName));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/docker/stacks/:project/file', async (req, res) => {
+  try {
+    const { fileName, content, redeploy } = req.body || {};
+    res.json(
+      await writeDockerStackFile(req.params.project, fileName, content, {
+        redeploy: Boolean(redeploy),
+      })
+    );
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -409,12 +572,57 @@ app.get('/api/docker/containers/:id/logs', async (req, res) => {
   }
 });
 
-// PM2 Process Management
+// PM2 Process Management, Config/Env Editor & Git Update
 app.get('/api/pm2/processes', async (_req, res) => {
   try {
     res.json(await listSanitizedPm2Processes());
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/pm2/job', (_req, res) => {
+  res.json({ job: getPm2JobStatus() });
+});
+
+app.post('/api/pm2/save', async (_req, res) => {
+  try {
+    res.json(await savePm2Dump());
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/pm2/processes/:pmId/update', async (req, res) => {
+  try {
+    res.json({ job: await startPm2GitUpdateJob(req.params.pmId) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/pm2/processes/:pmId/config', async (req, res) => {
+  try {
+    const fileName = String(req.query.file || '.env');
+    res.json(await readPm2ConfigFile(req.params.pmId, fileName));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/pm2/processes/:pmId/config', async (req, res) => {
+  try {
+    const { fileName, content, envOverrides, restart } = req.body || {};
+    res.json(
+      await writePm2ConfigFile(req.params.pmId, {
+        fileName,
+        content,
+        envOverrides,
+        restart: restart !== false,
+      })
+    );
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

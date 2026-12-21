@@ -104,9 +104,7 @@ export default function ProxiesTab({
     setBusy(true);
     try {
       await onDeleteProxy(port);
-      if (editingFromPort === port) {
-        handleCancelEdit();
-      }
+      if (editingFromPort === port) handleCancelEdit();
     } catch (err) {
       setError(err.message || 'Échec de suppression du proxy.');
     } finally {
@@ -115,202 +113,257 @@ export default function ProxiesTab({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-white/10">
-        <div className="flex items-center gap-3">
-          <span className="w-9 h-9 rounded-xl badge-accent border flex items-center justify-center">
-            <ShieldCheck className="w-4 h-4" />
-          </span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <article className="m3-glass-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 14,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'var(--primary-container)',
+              color: 'var(--on-primary-container)',
+            }}
+          >
+            <ShieldCheck size={19} />
+          </div>
           <div>
-            <div className="text-sm font-semibold text-slate-900 dark:text-white">
+            <strong style={{ fontSize: '0.96rem' }}>
               Proxies HTTPS Tailscale Serve ({proxies.length} actifs)
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Terminaison TLS automatique sur <span className="font-mono">{dnsName}</span> — aucune application sans HTTPS n’est exposée
+            </strong>
+            <div style={{ fontSize: '0.77rem', opacity: 0.74 }}>
+              Terminaison TLS automatique sur <span className="mono">{dnsName}</span>
             </div>
           </div>
         </div>
-      </div>
+      </article>
 
       {error && (
-        <div className="flex items-center gap-2 p-3 rounded-xl text-xs font-medium bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+        <div
+          style={{
+            padding: '0.75rem 1rem',
+            borderRadius: 16,
+            background: 'var(--error-container)',
+            color: 'var(--on-error-container)',
+            fontSize: '0.82rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <AlertTriangle size={16} />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Unproxied Apps Quick Action */}
       {unproxiedApps.length > 0 && (
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-2.5">
-          <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-            Applications verrouillées (aucun proxy HTTPS actif détecté) :
+        <article
+          className="m3-glass-card"
+          style={{
+            background: 'color-mix(in srgb, var(--tertiary-container) 55%, var(--surface-container)) !important',
+          }}
+        >
+          <div style={{ fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.6rem' }}>
+            Applications désactivées (sans proxy HTTPS actif) :
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
             {unproxiedApps.map((app, idx) => (
               <button
                 key={app.id}
                 type="button"
                 disabled={busy}
+                className="small tonal round"
                 onClick={() => handleQuickProvision(app, idx)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/15 transition-colors cursor-pointer disabled:opacity-50"
+                style={{ margin: 0 }}
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock size={14} />
                 <span>
-                  Créer HTTPS pour {app.name} (:{app.port})
+                  Activer HTTPS pour {app.name} (:{app.port})
                 </span>
               </button>
             ))}
           </div>
-        </div>
+        </article>
       )}
 
       {/* Create / Edit Proxy Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="p-4 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 space-y-3"
-      >
-        <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {editingFromPort
-            ? `Modifier la route HTTPS :${editingFromPort}`
-            : 'Ajouter une nouvelle route HTTPS Tailscale Serve'}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-          <div className="sm:col-span-4">
-            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Port HTTPS externe (Tailnet)
-            </label>
-            <input
-              type="number"
-              min="1"
-              max="65535"
-              required
-              disabled={editingFromPort === 443}
-              placeholder="3500"
-              value={httpsPort}
-              onChange={(e) => setHttpsPort(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
+      <article className="m3-glass-card">
+        <form onSubmit={handleSubmit}>
+          <div style={{ fontSize: '0.84rem', fontWeight: 700, marginBottom: '0.75rem' }}>
+            {editingFromPort
+              ? `Modifier la route HTTPS :${editingFromPort}`
+              : 'Créer une nouvelle route HTTPS'}
           </div>
 
-          <div className="sm:col-span-4">
-            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Port local cible (127.0.0.1)
-            </label>
-            <input
-              type="number"
-              min="1"
-              max="65535"
-              required
-              placeholder="8055"
-              value={targetPort}
-              onChange={(e) => setTargetPort(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
-          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gap: '0.75rem',
+              alignItems: 'end',
+            }}
+          >
+            <div>
+              <label style={{ display: 'block', fontSize: '0.74rem', opacity: 0.75, marginBottom: 4 }}>
+                Port HTTPS externe (Tailscale)
+              </label>
+              <div className="field border round small" style={{ margin: 0 }}>
+                <input
+                  type="number"
+                  min="1"
+                  max="65535"
+                  required
+                  disabled={editingFromPort === 443}
+                  placeholder="3500"
+                  value={httpsPort}
+                  onChange={(e) => setHttpsPort(e.target.value)}
+                  className="mono tabular-nums"
+                />
+              </div>
+            </div>
 
-          <div className="sm:col-span-4 flex items-center gap-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold btn-accent shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {busy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : editingFromPort ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
-              <span>{editingFromPort ? 'Enregistrer' : 'Créer le proxy'}</span>
-            </button>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.74rem', opacity: 0.75, marginBottom: 4 }}>
+                Port local cible (127.0.0.1)
+              </label>
+              <div className="field border round small" style={{ margin: 0 }}>
+                <input
+                  type="number"
+                  min="1"
+                  max="65535"
+                  required
+                  placeholder="8055"
+                  value={targetPort}
+                  onChange={(e) => setTargetPort(e.target.value)}
+                  className="mono tabular-nums"
+                />
+              </div>
+            </div>
 
-            {editingFromPort && (
+            <div style={{ display: 'flex', gap: '0.45rem' }}>
               <button
-                type="button"
-                onClick={handleCancelEdit}
-                className="px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                type="submit"
+                disabled={busy}
+                className="fill round"
+                style={{ flex: 1, margin: 0, height: '2.5rem' }}
               >
-                Annuler
+                {busy ? (
+                  <Loader2 size={16} className="spin" />
+                ) : editingFromPort ? (
+                  <Check size={16} />
+                ) : (
+                  <Plus size={16} />
+                )}
+                <span>{editingFromPort ? 'Enregistrer' : 'Créer le proxy'}</span>
               </button>
-            )}
-          </div>
-        </div>
-      </form>
 
-      {/* Active Routes List */}
-      <div className="space-y-2.5">
-        {proxies.length === 0 ? (
-          <div className="p-10 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-white/10 text-center text-xs text-slate-500">
-            Aucun proxy HTTPS Tailscale Serve actif sur cet hôte.
+              {editingFromPort && (
+                <button
+                  type="button"
+                  className="tonal round"
+                  onClick={handleCancelEdit}
+                  style={{ margin: 0, height: '2.5rem' }}
+                >
+                  Annuler
+                </button>
+              )}
+            </div>
           </div>
+        </form>
+      </article>
+
+      {/* Active Proxies */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+        {proxies.length === 0 ? (
+          <article className="m3-glass-card" style={{ textAlign: 'center', opacity: 0.7 }}>
+            Aucun proxy HTTPS Tailscale Serve actif sur cet hôte.
+          </article>
         ) : (
           proxies.map((proxy) => {
             const linkedApp = proxy.targetPort ? appsByLocalPort.get(Number(proxy.targetPort)) : null;
             const isRoot = proxy.httpsPort === 443;
 
             return (
-              <div
-                key={`${proxy.httpsPort}-${proxy.mountPath}`}
-                className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-white/10"
-              >
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                  <a
-                    href={proxy.endpoint}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold hover:underline tabular-nums"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>
-                      {proxy.host}
-                      {proxy.httpsPort === 443 ? ' (443)' : `:${proxy.httpsPort}`}
+              <article key={`${proxy.httpsPort}-${proxy.mountPath}`} className="m3-glass-card">
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+                    <a
+                      href={proxy.endpoint}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mono tabular-nums"
+                      style={{
+                        fontWeight: 700,
+                        fontSize: '0.86rem',
+                        color: 'var(--primary)',
+                        textDecoration: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                      }}
+                    >
+                      <Lock size={14} />
+                      <span>
+                        {proxy.host}
+                        {proxy.httpsPort === 443 ? ' (443)' : `:${proxy.httpsPort}`}
+                      </span>
+                      <ExternalLink size={12} />
+                    </a>
+
+                    <ArrowRight size={14} style={{ opacity: 0.5 }} />
+
+                    <span className="mono tabular-nums" style={{ fontSize: '0.84rem', opacity: 0.85 }}>
+                      127.0.0.1:{proxy.targetPort}
                     </span>
-                    <ExternalLink className="w-3 h-3 opacity-70" />
-                  </a>
 
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                    {isRoot && (
+                      <span className="chip small round fill" style={{ margin: 0, height: '1.45rem' }}>
+                        Dashboard
+                      </span>
+                    )}
+                    {linkedApp && !isRoot && (
+                      <span className="chip small round" style={{ margin: 0, height: '1.45rem' }}>
+                        {linkedApp.name}
+                      </span>
+                    )}
+                  </div>
 
-                  <span className="font-mono text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                    127.0.0.1:{proxy.targetPort}
-                  </span>
-
-                  {isRoot && (
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold badge-accent border">
-                      Dashboard principal
-                    </span>
-                  )}
-                  {linkedApp && !isRoot && (
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/70 dark:border-white/10">
-                      {linkedApp.name}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleStartEdit(proxy)}
-                    title="Modifier"
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  {!isRoot && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => handleRemove(proxy.httpsPort)}
-                      title="Supprimer ce proxy"
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
+                      className="circle small transparent"
+                      title="Modifier"
+                      onClick={() => handleStartEdit(proxy)}
+                      style={{ margin: 0 }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Pencil size={15} />
                     </button>
-                  )}
+                    {!isRoot && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="circle small transparent"
+                        title="Supprimer ce proxy"
+                        onClick={() => handleRemove(proxy.httpsPort)}
+                        style={{ margin: 0, color: 'var(--error)' }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </article>
             );
           })
         )}

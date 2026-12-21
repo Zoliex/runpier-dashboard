@@ -24,9 +24,9 @@ import { resolveAppSecurity } from '../utils/format.js';
 
 function PeerDeviceIcon({ os }) {
   const lower = String(os || '').toLowerCase();
-  if (lower.includes('android') || lower.includes('ios')) return <Smartphone className="w-4 h-4 text-slate-400" />;
-  if (lower.includes('linux')) return <Server className="w-4 h-4 text-slate-400" />;
-  return <Laptop className="w-4 h-4 text-slate-400" />;
+  if (lower.includes('android') || lower.includes('ios')) return <Smartphone size={16} />;
+  if (lower.includes('linux')) return <Server size={16} />;
+  return <Laptop size={16} />;
 }
 
 function buildBezierPath(x1, y1, x2, y2) {
@@ -167,7 +167,7 @@ export default function NetworkMindMap({
       x: centerX,
       y: centerY,
       w: 256,
-      h: 116,
+      h: 118,
       title: system?.hostname || 'rpi4',
       subtitle: system?.model || 'Raspberry Pi 4',
       cpuPct: system?.cpu?.percent ?? 0,
@@ -188,7 +188,7 @@ export default function NetworkMindMap({
       x: 410,
       y: peersCenterY,
       w: 218,
-      h: 72,
+      h: 74,
       title: 'Tailscale Mesh',
       subtitle: `${tailscale?.peersSummary?.online ?? 0}/${tailscale?.peersSummary?.total ?? 0} appareils actifs`,
       meta: dnsName,
@@ -205,7 +205,7 @@ export default function NetworkMindMap({
       x2: tailnetHub.x + tailnetHub.w / 2,
       y2: tailnetHub.y,
       active: Boolean(tailscale?.running),
-      tone: 'accent',
+      tone: 'primary',
     });
 
     peers.forEach((peer, idx) => {
@@ -217,7 +217,7 @@ export default function NetworkMindMap({
         x: 125,
         y: py,
         w: 222,
-        h: 60,
+        h: 62,
         title: peer.hostName || 'Appareil',
         subtitle: peer.ip || peer.os,
         os: peer.os,
@@ -236,11 +236,11 @@ export default function NetworkMindMap({
         x2: pNode.x + pNode.w / 2,
         y2: pNode.y,
         active: peer.online,
-        tone: peer.online ? 'accent' : 'muted',
+        tone: peer.online ? 'primary' : 'muted',
       });
     });
 
-    const lanY = Math.min(
+    const clampedLanY = Math.min(
       stageHeight - 65,
       Math.max(centerY + 125, peersStartY + peersTotalSpan + 78)
     );
@@ -248,9 +248,9 @@ export default function NetworkMindMap({
       id: 'hub-lan',
       kind: 'hub-secondary',
       x: 410,
-      y: lanY,
+      y: clampedLanY,
       w: 226,
-      h: 64,
+      h: 66,
       title: 'Réseau Local LAN',
       subtitle: `${lanIp} · HTTP isolé`,
       online: Boolean(system?.network?.lanIps?.length),
@@ -280,7 +280,7 @@ export default function NetworkMindMap({
       x: 990,
       y: httpsHubY,
       w: 224,
-      h: 72,
+      h: 74,
       title: 'Passerelle TLS HTTPS',
       subtitle: `${serveList.length} routes Tailscale Serve`,
       meta: dnsName,
@@ -307,7 +307,7 @@ export default function NetworkMindMap({
         x: 1290,
         y: ay,
         w: 250,
-        h: 64,
+        h: 66,
       };
       nodes.push(aNode);
 
@@ -335,7 +335,7 @@ export default function NetworkMindMap({
         x: 990,
         y: localHubY,
         w: 228,
-        h: 66,
+        h: 68,
         title: 'Ports Locaux',
         subtitle: `${localLeafItems.length} port${localLeafItems.length > 1 ? 's' : ''} sans HTTPS`,
         online: true,
@@ -362,7 +362,7 @@ export default function NetworkMindMap({
           x: 1290,
           y: ly,
           w: 250,
-          h: 58,
+          h: 60,
         };
         nodes.push(lNode);
 
@@ -438,7 +438,7 @@ export default function NetworkMindMap({
   );
 
   const handlePointerDown = (e) => {
-    if (e.target.closest('button') || e.target.closest('a') || e.target.closest('.mm-inspector')) {
+    if (e.target.closest('button') || e.target.closest('a') || e.target.closest('.mindmap-inspector')) {
       return;
     }
     dragRef.current = {
@@ -468,9 +468,9 @@ export default function NetworkMindMap({
     dragRef.current.dragging = false;
     if (
       !wasMoved &&
-      !e.target.closest('.mm-card') &&
-      !e.target.closest('.mm-inspector') &&
-      !e.target.closest('.mm-toolbar')
+      !e.target.closest('.mm-node-card') &&
+      !e.target.closest('.mindmap-inspector') &&
+      !e.target.closest('.mindmap-toolbar-group')
     ) {
       setSelectedId(null);
     }
@@ -484,7 +484,6 @@ export default function NetworkMindMap({
     const cursorX = e.clientX - rect.left;
     const cursorY = e.clientY - rect.top;
     const factor = e.deltaY < 0 ? 1.1 : 0.9;
-
     setTransform((prev) => {
       const nextScale = Math.max(0.38, Math.min(1.65, prev.scale * factor));
       const ratio = nextScale / prev.scale;
@@ -508,16 +507,17 @@ export default function NetworkMindMap({
   };
 
   const edgeColor = (tone) => {
-    if (tone === 'emerald') return '#10b981';
+    if (tone === 'emerald') return '#22c55e';
     if (tone === 'amber') return '#f59e0b';
     if (tone === 'error') return '#ef4444';
-    if (tone === 'accent') return 'var(--accent)';
-    return 'rgba(148, 163, 184, 0.32)';
+    if (tone === 'primary') return 'var(--primary)';
+    return 'color-mix(in srgb, var(--on-surface) 28%, transparent)';
   };
 
   return (
     <div
       ref={containerRef}
+      className="mindmap-wrapper"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -525,82 +525,69 @@ export default function NetworkMindMap({
         dragRef.current.dragging = false;
       }}
       onWheel={handleWheel}
-      className="relative w-full h-[calc(100vh-132px)] min-h-[560px] rounded-2xl bg-white/75 dark:bg-slate-900/75 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 overflow-hidden select-none cursor-grab active:cursor-grabbing shadow-xs"
     >
-      {/* Subtle Dot Grid */}
-      <div
-        className="absolute inset-0 pointer-events-none opacity-25 dark:opacity-20"
-        style={{
-          backgroundImage: 'radial-gradient(rgba(148,163,184,0.55) 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-      />
+      <div className="mindmap-dot-backdrop" />
 
-      {/* Top Toolbar */}
-      <div className="mm-toolbar absolute top-3.5 left-3.5 right-3.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-white/10 shadow-sm">
-          <Network className="w-4 h-4 mr-1" style={{ color: 'var(--accent)' }} />
-          <span className="text-xs font-semibold text-slate-900 dark:text-white mr-1.5">
-            Topologie Réseau
-          </span>
+      <div className="mindmap-toolbar">
+        <div className="mindmap-toolbar-group">
+          <Network size={15} style={{ color: 'var(--primary)', marginLeft: 6 }} />
+          <strong style={{ fontSize: '0.82rem', paddingRight: 4 }}>Carte mentale du réseau</strong>
 
           <button
             type="button"
+            className={`chip small round ${showOfflinePeers ? 'fill' : ''}`}
+            style={{ margin: 0 }}
             onClick={() => setShowOfflinePeers((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-              showOfflinePeers
-                ? 'badge-accent border'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-transparent'
-            }`}
           >
-            {showOfflinePeers ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+            {showOfflinePeers ? <Eye size={12} /> : <EyeOff size={12} />}
             <span>Pairs hors ligne</span>
           </button>
 
           <button
             type="button"
+            className={`chip small round ${showInternalServices ? 'fill' : ''}`}
+            style={{ margin: 0 }}
             onClick={() => setShowInternalServices((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-              showInternalServices
-                ? 'badge-accent border'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-transparent'
-            }`}
           >
-            {showInternalServices ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            <span>Ports internes</span>
+            {showInternalServices ? <Eye size={12} /> : <EyeOff size={12} />}
+            <span>Services internes</span>
           </button>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-white/10 shadow-sm">
+        <div className="mindmap-toolbar-group">
           <button
             type="button"
+            className="circle small transparent"
+            title="Zoom -"
+            style={{ margin: 0 }}
             onClick={() => setTransform((p) => ({ ...p, scale: Math.max(0.4, p.scale * 0.88) }))}
-            className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <ZoomOut className="w-3.5 h-3.5" />
+            <ZoomOut size={15} />
           </button>
-          <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300 min-w-10 text-center">
+          <span className="mono tabular-nums" style={{ fontSize: '0.75rem', minWidth: 42, textAlign: 'center' }}>
             {Math.round(transform.scale * 100)}%
           </span>
           <button
             type="button"
+            className="circle small transparent"
+            title="Zoom +"
+            style={{ margin: 0 }}
             onClick={() => setTransform((p) => ({ ...p, scale: Math.min(1.6, p.scale * 1.12) }))}
-            className="p-1 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <ZoomIn className="w-3.5 h-3.5" />
+            <ZoomIn size={15} />
           </button>
           <button
             type="button"
+            className="small round tonal"
+            style={{ margin: 0, height: '1.9rem', padding: '0 0.7rem' }}
             onClick={fitToView}
-            className="inline-flex items-center gap-1 ml-1 px-2.5 py-1 rounded-lg text-xs font-medium badge-accent border cursor-pointer"
           >
-            <Maximize2 className="w-3 h-3" />
+            <Maximize2 size={13} />
             <span>Centrer</span>
           </button>
         </div>
       </div>
 
-      {/* Pan & Zoom Stage */}
       <div
         style={{
           position: 'absolute',
@@ -615,7 +602,7 @@ export default function NetworkMindMap({
         <svg
           width={graph.stageWidth}
           height={graph.stageHeight}
-          className="absolute inset-0 pointer-events-none overflow-visible"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }}
         >
           {graph.edges.map((edge) => {
             const d = buildBezierPath(edge.x1, edge.y1, edge.x2, edge.y2);
@@ -624,20 +611,17 @@ export default function NetworkMindMap({
             const stroke = edgeColor(edge.tone);
 
             return (
-              <g
-                key={edge.id}
-                style={{ opacity: isHighlighted ? 1 : 0.16, transition: 'opacity 0.2s ease' }}
-              >
+              <g key={edge.id} style={{ opacity: isHighlighted ? 1 : 0.16, transition: 'opacity 0.2s ease' }}>
                 <path
                   d={d}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={isHighlighted && highlightedIds ? 2.8 : 1.9}
+                  strokeWidth={isHighlighted && highlightedIds ? 3 : 2}
                   strokeDasharray={edge.dashed ? '6 6' : undefined}
                   strokeOpacity={edge.active ? 0.55 : 0.45}
                 />
                 {edge.active && (
-                  <path d={d} fill="none" stroke={stroke} strokeWidth={2.2} className="mm-edge-flow" />
+                  <path d={d} fill="none" stroke={stroke} strokeWidth={2.4} className="mm-edge-flow" />
                 )}
               </g>
             );
@@ -667,120 +651,138 @@ export default function NetworkMindMap({
             >
               {node.kind === 'root' ? (
                 <div
-                  className={`mm-card w-full h-full rounded-2xl p-3.5 flex flex-col justify-between bg-white dark:bg-slate-900 border-2 shadow-lg transition-all cursor-pointer ${
-                    isDimmed ? 'opacity-30' : ''
-                  }`}
-                  style={{ borderColor: 'var(--accent)' }}
+                  className={`mm-node-card is-root ${isSelected ? 'is-selected' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                  style={{ flexDirection: 'column', alignItems: 'stretch', justifyContent: 'space-between' }}
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-9 h-9 rounded-xl btn-accent flex items-center justify-center shrink-0">
-                      <Cpu className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
-                        {node.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <div
+                      style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: 14,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: 'var(--primary)',
+                        color: 'var(--on-primary)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Cpu size={20} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: '1rem', lineHeight: 1.15 }}>{node.title}</div>
+                      <div style={{ fontSize: '0.7rem', opacity: 0.78, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {node.subtitle}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
-                    <span>CPU {node.cpuPct.toFixed(0)}%</span>
-                    <span>
-                      {node.tempC !== null && node.tempC !== undefined
-                        ? `${node.tempC.toFixed(1)}°C`
-                        : 'Local'}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.72rem', fontWeight: 600 }}>
+                    <span className="tabular-nums">CPU {node.cpuPct.toFixed(0)}%</span>
+                    <span className="tabular-nums">
+                      {node.tempC !== null && node.tempC !== undefined ? `${node.tempC.toFixed(1)}°C` : 'Local'}
                     </span>
-                    <span>RAM {node.memPct.toFixed(0)}%</span>
+                    <span className="tabular-nums">RAM {node.memPct.toFixed(0)}%</span>
                   </div>
                 </div>
               ) : node.kind === 'hub' || node.kind === 'hub-secondary' ? (
                 <div
-                  className={`mm-card w-full h-full rounded-xl px-3 py-2.5 flex items-center gap-2.5 bg-white/95 dark:bg-slate-900/95 border shadow-sm transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                      : 'border-slate-200 dark:border-white/12'
-                  } ${isDimmed ? 'opacity-30' : ''}`}
+                  className={`mm-node-card ${node.kind === 'hub' ? 'is-hub' : ''} ${isSelected ? 'is-selected' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                 >
-                  <span
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      node.id === 'hub-https'
-                        ? 'bg-emerald-500/15 text-emerald-500'
-                        : 'badge-accent border'
-                    }`}
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background:
+                        node.id === 'hub-https'
+                          ? 'color-mix(in srgb, #22c55e 22%, transparent)'
+                          : 'color-mix(in srgb, var(--primary) 20%, transparent)',
+                      color: node.id === 'hub-https' ? '#22c55e' : 'var(--primary)',
+                      flexShrink: 0,
+                    }}
                   >
                     {node.id === 'hub-https' ? (
-                      <Lock className="w-4 h-4" />
+                      <Lock size={17} />
                     ) : node.id === 'hub-tailnet' ? (
-                      <ShieldCheck className="w-4 h-4" />
+                      <ShieldCheck size={18} />
                     ) : (
-                      <Network className="w-4 h-4" />
+                      <Network size={17} />
                     )}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {node.title}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{node.title}</div>
+                    <div style={{ fontSize: '0.71rem', opacity: 0.78, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {node.subtitle}
                     </div>
                   </div>
                 </div>
               ) : node.kind === 'peer' ? (
                 <div
-                  className={`mm-card w-full h-full rounded-xl px-3 py-2 flex items-center gap-2.5 bg-white/95 dark:bg-slate-900/95 border shadow-xs transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                      : 'border-slate-200 dark:border-white/10'
-                  } ${isDimmed ? 'opacity-30' : !node.online ? 'opacity-65' : ''}`}
+                  className={`mm-node-card ${isSelected ? 'is-selected' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                  style={{ opacity: !isDimmed && !node.online ? 0.65 : undefined }}
                 >
-                  <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                  <div
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 11,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: 'var(--surface-container-highest)',
+                      flexShrink: 0,
+                    }}
+                  >
                     <PeerDeviceIcon os={node.os} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                      <strong style={{ fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {node.title}
-                      </span>
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          node.online ? 'bg-emerald-500' : 'bg-slate-400'
-                        }`}
-                      />
+                      </strong>
+                      <span style={{ width: 8, height: 8, borderRadius: 99, background: node.online ? '#22c55e' : '#64748b', flexShrink: 0 }} />
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
+                    <div className="mono tabular-nums" style={{ fontSize: '0.7rem', opacity: 0.72 }}>
                       {node.subtitle}
                     </div>
                   </div>
                 </div>
               ) : (
                 <div
-                  className={`mm-card w-full h-full rounded-xl px-3 py-2 flex items-center gap-2.5 bg-white/95 dark:bg-slate-900/95 border shadow-xs transition-all cursor-pointer ${
-                    node.kind === 'app-disabled' || node.kind === 'service-unregistered'
-                      ? 'border-dashed border-amber-500/40'
-                      : isSelected
-                        ? 'border-[var(--accent)] ring-2 ring-[var(--accent-border)]'
-                        : 'border-slate-200 dark:border-white/10'
-                  } ${isDimmed ? 'opacity-30' : ''}`}
+                  className={`mm-node-card ${isSelected ? 'is-selected' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                  style={{
+                    borderStyle:
+                      node.kind === 'app-disabled' || node.kind === 'service-unregistered'
+                        ? 'dashed'
+                        : 'solid',
+                  }}
                 >
                   <AppIcon icon={node.icon} name={node.title} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ fontSize: '0.84rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {node.title}
-                      </span>
+                      </strong>
                       <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          node.kind === 'app-disabled' || node.kind === 'service-unregistered'
-                            ? 'bg-amber-500'
-                            : node.online
-                              ? 'bg-emerald-500'
-                              : 'bg-rose-500'
-                        }`}
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 99,
+                          background:
+                            node.kind === 'app-disabled' || node.kind === 'service-unregistered'
+                              ? '#f59e0b'
+                              : node.online
+                                ? '#22c55e'
+                                : '#ef4444',
+                          flexShrink: 0,
+                        }}
                       />
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
+                    <div className="mono tabular-nums" style={{ fontSize: '0.7rem', opacity: 0.76, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {node.subtitle}
                       {node.latencyMs ? ` · ${node.latencyMs}ms` : ''}
                     </div>
@@ -792,45 +794,41 @@ export default function NetworkMindMap({
         })}
       </div>
 
-      {/* Bottom Legend */}
       {!selectedNode && (
-        <div className="absolute bottom-3.5 left-3.5 z-10 flex flex-wrap items-center gap-4 px-3.5 py-1.5 rounded-xl bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border border-slate-200/80 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-300 pointer-events-none">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            Tunnel HTTPS Tailscale
+        <div className="mindmap-legend">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: '#22c55e' }} />
+            Flux HTTPS Tailscale actif
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-            Pair Tailnet actif
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--primary)' }} />
+            Appareil Tailnet connecté
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-amber-500" />
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: '#f59e0b' }} />
             Port interne / sans HTTPS
           </span>
         </div>
       )}
 
-      {/* Selected Node Floating Inspector */}
       {selectedNode && (
-        <div className="mm-inspector absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 w-[min(560px,calc(100%-1.75rem))] p-3.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-white/15 shadow-2xl flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <strong className="text-sm text-slate-900 dark:text-white truncate">
-                {selectedNode.title}
-              </strong>
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+        <div className="mindmap-inspector">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <strong style={{ fontSize: '0.95rem' }}>{selectedNode.title}</strong>
+              <span className="chip small round mono" style={{ margin: 0, height: '1.45rem' }}>
                 {selectedNode.subtitle}
               </span>
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            <div style={{ fontSize: '0.76rem', opacity: 0.76, marginTop: 3 }}>
               {selectedNode.kind === 'root' &&
                 `LAN : ${selectedNode.lanIp} · Tailscale : ${selectedNode.tsIp}`}
               {selectedNode.kind === 'peer' &&
-                `OS : ${selectedNode.os || 'Inconnu'} · ${
+                `Système : ${selectedNode.os || 'Inconnu'} · ${
                   selectedNode.online
                     ? selectedNode.direct
                       ? 'Connexion P2P directe'
-                      : 'Connecté via relais'
+                      : 'Connecté via relais Tailscale'
                     : 'Hors ligne'
                 }`}
               {(selectedNode.kind === 'app-https' ||
@@ -838,23 +836,24 @@ export default function NetworkMindMap({
                 selectedNode.kind === 'proxy-only') &&
                 (selectedNode.href || 'Route chiffrée TLS Tailscale Serve')}
               {selectedNode.kind === 'app-disabled' &&
-                'Application verrouillée : aucun proxy HTTPS associé.'}
+                'Application verrouillée : aucun proxy HTTPS actif associé à ce port.'}
               {selectedNode.kind === 'service-unregistered' &&
-                'Service actif détecté mais non enregistré sur le dashboard.'}
+                'Service détecté en cours d’exécution mais non enregistré sur le dashboard.'}
               {(selectedNode.kind === 'hub' || selectedNode.kind === 'hub-secondary') &&
                 (selectedNode.meta || 'Nœud de routage réseau')}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             {selectedNode.href && (
               <a
                 href={selectedNode.href}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent"
+                className="button small round fill"
+                style={{ margin: 0, textDecoration: 'none' }}
               >
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink size={14} />
                 <span>Ouvrir</span>
               </a>
             )}
@@ -862,14 +861,11 @@ export default function NetworkMindMap({
             {selectedNode.kind === 'peer' && selectedNode.rawPeer?.ip && (
               <button
                 type="button"
+                className="small round tonal"
+                style={{ margin: 0 }}
                 onClick={() => handleCopy(selectedNode.rawPeer.ip)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                {copiedText === selectedNode.rawPeer.ip ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
+                {copiedText === selectedNode.rawPeer.ip ? <Check size={14} /> : <Copy size={14} />}
                 <span>Copier IP</span>
               </button>
             )}
@@ -877,10 +873,11 @@ export default function NetworkMindMap({
             {selectedNode.kind === 'app-https' && selectedNode.rawApp && onEditApp && (
               <button
                 type="button"
+                className="small round tonal"
+                style={{ margin: 0 }}
                 onClick={() => onEditApp(selectedNode.rawApp)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <SlidersHorizontal size={14} />
                 <span>Modifier</span>
               </button>
             )}
@@ -889,11 +886,12 @@ export default function NetworkMindMap({
               onOpenProxiesTab && (
                 <button
                   type="button"
+                  className="small round fill"
+                  style={{ margin: 0 }}
                   onClick={onOpenProxiesTab}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent cursor-pointer"
                 >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Proxies HTTPS</span>
+                  <Lock size={14} />
+                  <span>Gérer proxies HTTPS</span>
                 </button>
               )}
 
@@ -902,20 +900,22 @@ export default function NetworkMindMap({
               onQuickAddDiscovered && (
                 <button
                   type="button"
+                  className="small round fill"
+                  style={{ margin: 0 }}
                   onClick={() => onQuickAddDiscovered(selectedNode.rawDiscovered)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold btn-accent cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus size={14} />
                   <span>Ajouter + HTTPS</span>
                 </button>
               )}
 
             <button
               type="button"
+              className="circle small transparent"
+              style={{ margin: 0 }}
               onClick={() => setSelectedId(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X size={16} />
             </button>
           </div>
         </div>

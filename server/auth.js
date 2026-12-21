@@ -14,7 +14,6 @@ const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 const KEY_LEN = 64;
 const DUMMY_SALT = crypto.randomBytes(32);
 
-// Rate-limiting store: ip -> { count, firstAttemptAt, lockedUntil }
 const loginAttempts = new Map();
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 15 * 60 * 1000;
@@ -45,17 +44,56 @@ async function writeSecureJson(filePath, data) {
   await fs.rename(tmp, filePath);
 }
 
-export async function readAuthRecord() {
+/**
+ * Reads multi-user auth config, seamlessly migrating legacy single-user format if present.
+ */
+export async function readAuthConfig() {
   try {
     const raw = await fs.readFile(AUTH_FILE, 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.username && parsed.passwordHash && parsed.salt) {
-      return parsed;
+
+    if (Array.isArray(parsed?.users)) {
+      return {
+        allowGuestSimple:
+          parsed.allowGuestSimple !== undefined ? Boolean(parsed.allowGuestSimple) : true,
+        users: parsed.users,
+      };
     }
-    return null;
+
+    // Migrate legacy single-user record
+    if (parsed && parsed.username && parsed.passwordHash && parsed.salt) {
+      const migrated = {
+        allowGuestSimple: true,
+        users: [
+          {
+            id: `usr_${crypto.randomBytes(5).toString('hex')}`,
+            username: parsed.username,
+            role: 'admin',
+            salt: parsed.salt,
+            passwordHash: parsed.passwordHash,
+            algorithm: parsed.algorithm || 'scrypt-16384-8-1',
+            createdAt: parsed.createdAt || Date.now(),
+            updatedAt: parsed.updatedAt || Date.now(),
+          },
+        ],
+      };
+      await writeSecureJson(AUTH_FILE, migrated);
+      return migrated;
+    }
+
+    return { allowGuestSimple: true, users: [] };
   } catch {
-    return null;
+    return { allowGuestSimple: true, users: [] };
   }
+}
+
+async function saveAuthConfig(config) {
+  await writeSecureJson(AUTH_FILE, config);
+}
+
+export async function readAuthRecord() {
+  const cfg = await readAuthConfig();
+  return cfg.users.find((u) => u.role === 'admin') || cfg.users[0] || null;
 }
 
 async function readSessions() {
@@ -93,12 +131,10 @@ function checkRateLimit(ip) {
     const retrySeconds = Math.ceil((entry.lockedUntil - now) / 1000);
     return { allowed: false, retrySeconds };
   }
-
   if (now - entry.firstAttemptAt > WINDOW_MS) {
     loginAttempts.delete(ip);
     return { allowed: true };
   }
-
   return { allowed: true };
 }
 
@@ -152,31 +188,26 @@ export function setSessionCookie(req, res, rawToken) {
 }
 
 export function clearSessionCookie(req, res) {
-  const parts = [
-    `${COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Strict',
-    'Max-Age=0',
-  ];
+  const parts = [`${COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0'];
   if (isHttpsRequest(req)) {
     parts.push('Secure');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export async function createSession(req, username) {
+export async function createSession(req, user) {
   const rawToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = sha256Hex(rawToken);
   const now = Date.now();
   const sessions = await readSessions();
 
-  // Cap active sessions at 15 (evict oldest)
-  const trimmed = sessions.slice(-14);
+  const trimmed = sessions.slice(-24);
   trimmed.push({
     id: crypto.randomBytes(6).toString('hex'),
     tokenHash,
-    username,
+    userId: user.id,
+    username: user.username,
+    role: user.role,
     ip: getClientIp(req),
     userAgent: String(req.headers['user-agent'] || '').slice(0, 140),
     createdAt: now,
@@ -194,7 +225,7 @@ export async function verifySessionFromRequest(req) {
   if (!rawToken || rawToken.length < 32) return null;
 
   const tokenHash = sha256Hex(rawToken);
-  const sessions = await readSessions();
+  const [sessions, cfg] = await Promise.all([readSessions(), readAuthConfig()]);
   const match = sessions.find((s) => {
     const a = Buffer.from(s.tokenHash, 'hex');
     const b = Buffer.from(tokenHash, 'hex');
@@ -202,7 +233,24 @@ export async function verifySessionFromRequest(req) {
   });
 
   if (!match) return null;
-  return { session: match, activeSessionsCount: sessions.length };
+
+  // Always cross-check user still exists and synchronize current role/username from auth.json
+  const liveUser =
+    cfg.users.find((u) => u.id === match.userId) ||
+    cfg.users.find((u) => u.username === match.username);
+  if (!liveUser) {
+    return null;
+  }
+
+  return {
+    session: {
+      ...match,
+      userId: liveUser.id,
+      username: liveUser.username,
+      role: liveUser.role,
+    },
+    activeSessionsCount: sessions.length,
+  };
 }
 
 export async function revokeCurrentSession(req) {
@@ -211,8 +259,7 @@ export async function revokeCurrentSession(req) {
   if (!rawToken) return;
   const tokenHash = sha256Hex(rawToken);
   const sessions = await readSessions();
-  const remaining = sessions.filter((s) => s.tokenHash !== tokenHash);
-  await saveSessions(remaining);
+  await saveSessions(sessions.filter((s) => s.tokenHash !== tokenHash));
 }
 
 export async function revokeAllOtherSessions(req) {
@@ -225,6 +272,11 @@ export async function revokeAllOtherSessions(req) {
   return kept.length;
 }
 
+export async function revokeUserSessions(userId) {
+  const sessions = await readSessions();
+  await saveSessions(sessions.filter((s) => s.userId !== userId));
+}
+
 export async function listSanitizedSessions(req) {
   const cookies = parseCookies(req);
   const rawToken = cookies[COOKIE_NAME];
@@ -232,7 +284,9 @@ export async function listSanitizedSessions(req) {
   const sessions = await readSessions();
   return sessions.map((s) => ({
     id: s.id,
+    userId: s.userId || null,
     username: s.username,
+    role: s.role || 'admin',
     ip: s.ip,
     userAgent: s.userAgent,
     createdAt: s.createdAt,
@@ -241,13 +295,17 @@ export async function listSanitizedSessions(req) {
   }));
 }
 
-function validateCredentialsFormat(username, password) {
+function validateUsername(username) {
   const cleanUser = String(username || '').trim();
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(cleanUser)) {
     throw new Error(
       'L’identifiant doit contenir entre 3 et 32 caractères (lettres, chiffres, . _ -).'
     );
   }
+  return cleanUser;
+}
+
+function validatePassword(password) {
   const passStr = String(password || '');
   if (passStr.length < 10) {
     throw new Error('Le mot de passe doit contenir au moins 10 caractères.');
@@ -255,30 +313,46 @@ function validateCredentialsFormat(username, password) {
   if (passStr.length > 256) {
     throw new Error('Le mot de passe est trop long.');
   }
-  return { cleanUser, passStr };
+  return passStr;
 }
 
-export async function initializeAdminAccount({ username, password }) {
-  const existing = await readAuthRecord();
-  if (existing) {
+function normalizeRole(role) {
+  return role === 'viewer' ? 'viewer' : 'admin';
+}
+
+export async function initializeAdminAccount({ username, password, allowGuestSimple = true }) {
+  const cfg = await readAuthConfig();
+  if (cfg.users.length > 0) {
     throw new Error('Un compte administrateur est déjà configuré.');
   }
 
-  const { cleanUser, passStr } = validateCredentialsFormat(username, password);
+  const cleanUser = validateUsername(username);
+  const passStr = validatePassword(password);
   const salt = crypto.randomBytes(32);
   const derived = await scryptAsync(passStr, salt);
+  const now = Date.now();
 
-  const record = {
+  const adminUser = {
+    id: `usr_${crypto.randomBytes(5).toString('hex')}`,
     username: cleanUser,
+    role: 'admin',
     salt: salt.toString('hex'),
     passwordHash: derived.toString('hex'),
     algorithm: 'scrypt-16384-8-1',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
 
-  await writeSecureJson(AUTH_FILE, record);
-  return { username: cleanUser };
+  await saveAuthConfig({
+    allowGuestSimple: Boolean(allowGuestSimple),
+    users: [adminUser],
+  });
+
+  return {
+    id: adminUser.id,
+    username: adminUser.username,
+    role: adminUser.role,
+  };
 }
 
 export async function authenticateCredentials(req, { username, password }) {
@@ -292,28 +366,35 @@ export async function authenticateCredentials(req, { username, password }) {
     throw err;
   }
 
-  const record = await readAuthRecord();
-  if (!record) {
+  const cfg = await readAuthConfig();
+  if (!cfg.users.length) {
     throw new Error('Aucun compte configuré. Initialisez d’abord le compte administrateur.');
   }
 
   const inputUser = String(username || '').trim();
   const inputPass = String(password || '');
 
-  const userMatches =
-    inputUser.length === record.username.length &&
-    crypto.timingSafeEqual(Buffer.from(inputUser), Buffer.from(record.username));
+  // Constant-time user scan to prevent username enumeration timing leaks
+  let matchedUser = null;
+  for (const u of cfg.users) {
+    if (
+      inputUser.length === u.username.length &&
+      crypto.timingSafeEqual(Buffer.from(inputUser), Buffer.from(u.username))
+    ) {
+      matchedUser = u;
+    }
+  }
 
-  const saltBuf = userMatches ? Buffer.from(record.salt, 'hex') : DUMMY_SALT;
+  const saltBuf = matchedUser ? Buffer.from(matchedUser.salt, 'hex') : DUMMY_SALT;
   const derived = await scryptAsync(inputPass, saltBuf);
-  const expectedBuf = userMatches
-    ? Buffer.from(record.passwordHash, 'hex')
+  const expectedBuf = matchedUser
+    ? Buffer.from(matchedUser.passwordHash, 'hex')
     : Buffer.alloc(KEY_LEN, 0);
 
   const passMatches =
     derived.length === expectedBuf.length && crypto.timingSafeEqual(derived, expectedBuf);
 
-  if (!userMatches || !passMatches) {
+  if (!matchedUser || !passMatches) {
     recordFailedAttempt(ip);
     const err = new Error('Identifiant ou mot de passe incorrect.');
     err.statusCode = 401;
@@ -321,18 +402,22 @@ export async function authenticateCredentials(req, { username, password }) {
   }
 
   clearFailedAttempts(ip);
-  return { username: record.username };
+  return {
+    id: matchedUser.id,
+    username: matchedUser.username,
+    role: matchedUser.role,
+  };
 }
 
-export async function updateAdminCredentials({ currentPassword, newUsername, newPassword }) {
-  const record = await readAuthRecord();
-  if (!record) {
-    throw new Error('Compte introuvable.');
-  }
+export async function updateOwnPassword(userId, { currentPassword, newPassword }) {
+  const cfg = await readAuthConfig();
+  const idx = cfg.users.findIndex((u) => u.id === userId);
+  if (idx === -1) throw new Error('Utilisateur introuvable.');
 
-  const saltBuf = Buffer.from(record.salt, 'hex');
+  const user = cfg.users[idx];
+  const saltBuf = Buffer.from(user.salt, 'hex');
   const currentDerived = await scryptAsync(String(currentPassword || ''), saltBuf);
-  const expectedBuf = Buffer.from(record.passwordHash, 'hex');
+  const expectedBuf = Buffer.from(user.passwordHash, 'hex');
 
   if (
     currentDerived.length !== expectedBuf.length ||
@@ -343,24 +428,157 @@ export async function updateAdminCredentials({ currentPassword, newUsername, new
     throw err;
   }
 
-  const targetUser = newUsername ? String(newUsername).trim() : record.username;
-  const { cleanUser, passStr } = validateCredentialsFormat(targetUser, newPassword);
-
+  const passStr = validatePassword(newPassword);
   const nextSalt = crypto.randomBytes(32);
   const nextHash = await scryptAsync(passStr, nextSalt);
 
-  const updated = {
-    ...record,
-    username: cleanUser,
+  cfg.users[idx] = {
+    ...user,
     salt: nextSalt.toString('hex'),
     passwordHash: nextHash.toString('hex'),
     updatedAt: Date.now(),
   };
 
-  await writeSecureJson(AUTH_FILE, updated);
-  return { username: cleanUser };
+  await saveAuthConfig(cfg);
+  return { id: user.id, username: user.username, role: user.role };
 }
 
+// =========================================================
+// ADMIN MULTI-USER & GUEST ACCESS MANAGEMENT
+// =========================================================
+export async function listUsersForAdmin() {
+  const [cfg, sessions] = await Promise.all([readAuthConfig(), readSessions()]);
+  const sessionCounts = new Map();
+  for (const s of sessions) {
+    const key = s.userId || s.username;
+    sessionCounts.set(key, (sessionCounts.get(key) || 0) + 1);
+  }
+
+  return {
+    allowGuestSimple: cfg.allowGuestSimple,
+    users: cfg.users.map((u) => ({
+      id: u.id,
+      username: u.username,
+      role: u.role,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+      activeSessions: sessionCounts.get(u.id) || sessionCounts.get(u.username) || 0,
+    })),
+  };
+}
+
+export async function updateGuestSetting(allowGuestSimple) {
+  const cfg = await readAuthConfig();
+  cfg.allowGuestSimple = Boolean(allowGuestSimple);
+  await saveAuthConfig(cfg);
+  return { allowGuestSimple: cfg.allowGuestSimple };
+}
+
+export async function createUserByAdmin({ username, password, role = 'viewer' }) {
+  const cfg = await readAuthConfig();
+  const cleanUser = validateUsername(username);
+  const passStr = validatePassword(password);
+  const cleanRole = normalizeRole(role);
+
+  if (cfg.users.some((u) => u.username.toLowerCase() === cleanUser.toLowerCase())) {
+    throw new Error('Cet identifiant est déjà utilisé.');
+  }
+
+  const salt = crypto.randomBytes(32);
+  const derived = await scryptAsync(passStr, salt);
+  const now = Date.now();
+
+  const newUser = {
+    id: `usr_${crypto.randomBytes(5).toString('hex')}`,
+    username: cleanUser,
+    role: cleanRole,
+    salt: salt.toString('hex'),
+    passwordHash: derived.toString('hex'),
+    algorithm: 'scrypt-16384-8-1',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  cfg.users.push(newUser);
+  await saveAuthConfig(cfg);
+  return listUsersForAdmin();
+}
+
+export async function updateUserByAdmin(targetId, { username, role, newPassword }) {
+  const cfg = await readAuthConfig();
+  const idx = cfg.users.findIndex((u) => u.id === targetId);
+  if (idx === -1) {
+    throw new Error('Utilisateur introuvable.');
+  }
+
+  const target = cfg.users[idx];
+  const nextUser = username !== undefined ? validateUsername(username) : target.username;
+  const nextRole = role !== undefined ? normalizeRole(role) : target.role;
+
+  if (
+    cfg.users.some(
+      (u, i) => i !== idx && u.username.toLowerCase() === nextUser.toLowerCase()
+    )
+  ) {
+    throw new Error('Cet identifiant est déjà utilisé par un autre compte.');
+  }
+
+  if (target.role === 'admin' && nextRole !== 'admin') {
+    const adminCount = cfg.users.filter((u) => u.role === 'admin').length;
+    if (adminCount <= 1) {
+      throw new Error('Impossible de rétrograder le dernier administrateur.');
+    }
+  }
+
+  let nextSalt = target.salt;
+  let nextHash = target.passwordHash;
+  if (newPassword && String(newPassword).trim()) {
+    const passStr = validatePassword(newPassword);
+    const saltBuf = crypto.randomBytes(32);
+    const hashBuf = await scryptAsync(passStr, saltBuf);
+    nextSalt = saltBuf.toString('hex');
+    nextHash = hashBuf.toString('hex');
+  }
+
+  cfg.users[idx] = {
+    ...target,
+    username: nextUser,
+    role: nextRole,
+    salt: nextSalt,
+    passwordHash: nextHash,
+    updatedAt: Date.now(),
+  };
+
+  await saveAuthConfig(cfg);
+  return listUsersForAdmin();
+}
+
+export async function deleteUserByAdmin(targetId, actingUserId) {
+  if (targetId === actingUserId) {
+    throw new Error('Vous ne pouvez pas supprimer votre propre compte actif.');
+  }
+  const cfg = await readAuthConfig();
+  const target = cfg.users.find((u) => u.id === targetId);
+  if (!target) {
+    throw new Error('Utilisateur introuvable.');
+  }
+
+  if (target.role === 'admin') {
+    const adminCount = cfg.users.filter((u) => u.role === 'admin').length;
+    if (adminCount <= 1) {
+      throw new Error('Impossible de supprimer le dernier compte administrateur.');
+    }
+  }
+
+  cfg.users = cfg.users.filter((u) => u.id !== targetId);
+  await saveAuthConfig(cfg);
+  await revokeUserSessions(targetId);
+  return listUsersForAdmin();
+}
+
+// =========================================================
+// HTTP SECURITY & RBAC MIDDLEWARES
+// =========================================================
 export function securityHeadersMiddleware(req, res, next) {
   res.setHeader(
     'Content-Security-Policy',
@@ -404,7 +622,6 @@ export function csrfProtectionMiddleware(req, res, next) {
     return;
   }
 
-  // Require custom header to block simple HTML form / cross-site fetch attacks
   const xrw = req.headers['x-requested-with'];
   if (xrw !== 'Runpier') {
     res.status(403).json({ error: 'Requête rejetée (protection CSRF : en-tête manquant).' });
@@ -458,4 +675,12 @@ export async function requireAuthMiddleware(req, res, next) {
   } catch {
     res.status(401).json({ error: 'Session invalide.', authenticated: false });
   }
+}
+
+export function requireAdminMiddleware(req, res, next) {
+  if (!req.auth || req.auth.role !== 'admin') {
+    res.status(403).json({ error: 'Accès réservé aux administrateurs.' });
+    return;
+  }
+  next();
 }
