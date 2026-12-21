@@ -385,6 +385,22 @@ export default function SystemSecurityTab({ onUpdatesCountChange, onSelfGitChang
                       : `${pkgCount} mise${pkgCount > 1 ? 's' : ''} à jour`}
                   </span>
                 )}
+                {updates?.rebootRequired && (
+                  <span
+                    className="chip small round"
+                    style={{
+                      margin: 0,
+                      height: '1.45rem',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      background: '#f59e0b',
+                      color: '#111827',
+                      border: 'none',
+                    }}
+                  >
+                    Redémarrage requis
+                  </span>
+                )}
               </div>
               <div style={{ fontSize: '0.77rem', opacity: 0.74, marginTop: 2 }}>
                 {!updates

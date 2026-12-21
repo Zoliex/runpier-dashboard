@@ -165,14 +165,14 @@ export function startSystemUpgrade() {
         return;
       }
 
-      appendJobLog('[Runpier] Installation des mises à jour (apt-get upgrade -y)...');
+      appendJobLog('[Runpier] Installation des mises à jour (apt-get full-upgrade -y)...');
       const upgradeCode = await runStep('sudo', [
         '-n',
         'env',
         'DEBIAN_FRONTEND=noninteractive',
         'APT_LISTCHANGES_FRONTEND=none',
         'apt-get',
-        'upgrade',
+        'full-upgrade',
         '-y',
         '-o',
         'Dpkg::Options::=--force-confdef',
