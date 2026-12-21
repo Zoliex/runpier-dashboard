@@ -45,6 +45,7 @@ import { searchLogos, extractFaviconData } from './logos.js';
 import { discoverUnregisteredApps } from './discover.js';
 import {
   listDockerContainers,
+  checkDockerImageUpdates,
   performDockerAction,
   getDockerContainerLogs,
   readDockerStackFile,
@@ -61,8 +62,13 @@ import {
   readPm2ConfigFile,
   writePm2ConfigFile,
   startPm2GitUpdateJob,
+  startCreatePm2AppJob,
   getPm2JobStatus,
 } from './pm2.js';
+import {
+  checkSelfRepoStatus,
+  startSelfRepoUpdate,
+} from './git.js';
 import {
   checkSystemUpdates,
   getUpgradeJobStatus,
@@ -501,10 +507,18 @@ app.post('/api/discover/ignore', async (req, res) => {
   }
 });
 
-// Docker Management, Image Updates & Compose Config Editor
+// Docker Management, Registry Update Checks & Compose Config Editor
 app.get('/api/docker/containers', async (_req, res) => {
   try {
     res.json(await listDockerContainers());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/docker/check-updates', async (_req, res) => {
+  try {
+    res.json(await checkDockerImageUpdates({ force: true }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -525,8 +539,47 @@ app.post('/api/docker/update', (req, res) => {
 
 app.post('/api/docker/stacks', async (req, res) => {
   try {
-    const { projectName, composeContent, envContent } = req.body || {};
-    res.status(201).json(await createNewDockerStack({ projectName, composeContent, envContent }));
+    const {
+      projectName,
+      sourceType,
+      gitUrl,
+      composeContent,
+      envContent,
+      registerDashboard,
+    } = req.body || {};
+
+    const result = await createNewDockerStack({
+      projectName,
+      sourceType,
+      gitUrl,
+      composeContent,
+      envContent,
+    });
+
+    if (registerDashboard?.enabled && registerDashboard.localPort) {
+      const locPort = Number(registerDashboard.localPort);
+      const extPort = registerDashboard.httpsPort ? Number(registerDashboard.httpsPort) : null;
+      if (extPort) {
+        await upsertTailscaleProxy({
+          httpsPort: extPort,
+          targetPort: locPort,
+          targetProtocol: 'http',
+          mountPath: '/',
+        }).catch(() => {});
+      }
+      await addApp({
+        name: registerDashboard.name || projectName,
+        description: registerDashboard.description || `Stack Docker ${projectName}`,
+        category: registerDashboard.category || 'Conteneurs',
+        protocol: 'http',
+        port: locPort,
+        path: '/',
+        tailscaleHttpsPort: extPort,
+        icon: registerDashboard.icon || '',
+      }).catch(() => {});
+    }
+
+    res.status(201).json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -572,12 +625,79 @@ app.get('/api/docker/containers/:id/logs', async (req, res) => {
   }
 });
 
-// PM2 Process Management, Config/Env Editor & Git Update
+// PM2 Process Management, Config/Env Editor, Git Update & App Creation
 app.get('/api/pm2/processes', async (_req, res) => {
   try {
-    res.json(await listSanitizedPm2Processes());
+    res.json(await listSanitizedPm2Processes({ forceGitFetch: false }));
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/pm2/check-updates', async (_req, res) => {
+  try {
+    res.json(await listSanitizedPm2Processes({ forceGitFetch: true }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/pm2/create', async (req, res) => {
+  try {
+    const {
+      name,
+      sourceType,
+      gitUrl,
+      localDir,
+      launchMode,
+      scriptPath,
+      serveFolder,
+      port,
+      envContent,
+      registerDashboard,
+    } = req.body || {};
+
+    const job = await startCreatePm2AppJob({
+      name,
+      sourceType,
+      gitUrl,
+      localDir,
+      launchMode,
+      scriptPath,
+      serveFolder,
+      port,
+      envContent,
+      onSuccess: async () => {
+        if (registerDashboard?.enabled && port) {
+          const locPort = Number(port);
+          const extPort = registerDashboard.httpsPort
+            ? Number(registerDashboard.httpsPort)
+            : null;
+          if (extPort) {
+            await upsertTailscaleProxy({
+              httpsPort: extPort,
+              targetPort: locPort,
+              targetProtocol: 'http',
+              mountPath: '/',
+            });
+          }
+          await addApp({
+            name: registerDashboard.displayName || name,
+            description: registerDashboard.description || `Application PM2 ${name}`,
+            category: registerDashboard.category || 'Projets',
+            protocol: 'http',
+            port: locPort,
+            path: '/',
+            tailscaleHttpsPort: extPort,
+            icon: registerDashboard.icon || '',
+          });
+        }
+      },
+    });
+
+    res.status(201).json({ job });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -639,6 +759,31 @@ app.get('/api/pm2/processes/:pmId/logs', async (req, res) => {
   try {
     const lines = Number(req.query.lines || 60);
     res.json(await getPm2ProcessLogs(req.params.pmId, lines));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Runpier Self Git Repo Status & Self-Update
+app.get('/api/git/self', async (_req, res) => {
+  try {
+    res.json(await checkSelfRepoStatus({ forceFetch: false }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/git/self/check', async (_req, res) => {
+  try {
+    res.json(await checkSelfRepoStatus({ forceFetch: true }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/git/self/update', (_req, res) => {
+  try {
+    res.json({ job: startSelfRepoUpdate() });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

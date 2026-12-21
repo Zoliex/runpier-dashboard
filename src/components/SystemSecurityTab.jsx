@@ -10,10 +10,18 @@ import {
   Loader2,
   Laptop,
   LogOut,
+  GitBranch,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 
-export default function SystemSecurityTab({ onUpdatesCountChange }) {
+export default function SystemSecurityTab({ onUpdatesCountChange, onSelfGitChange }) {
+  // Runpier Self Git Repo State
+  const [selfGit, setSelfGit] = useState(null);
+  const [checkingGit, setCheckingGit] = useState(false);
+  const [gitError, setGitError] = useState('');
+
+  // APT System Updates
   const [updates, setUpdates] = useState(null);
   const [checkingApt, setCheckingApt] = useState(false);
   const [aptError, setAptError] = useState('');
@@ -26,6 +34,18 @@ export default function SystemSecurityTab({ onUpdatesCountChange }) {
   const [newPassword, setNewPassword] = useState('');
   const [savingCreds, setSavingCreds] = useState(false);
   const [credFeedback, setCredFeedback] = useState({ type: '', text: '' });
+
+  const loadSelfGitStatus = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/git/self');
+      setSelfGit(res);
+      if (onSelfGitChange && res.repo) {
+        onSelfGitChange(Boolean(res.repo.updateAvailable), res.repo.behind || 0);
+      }
+    } catch (err) {
+      setGitError(err.message);
+    }
+  }, [onSelfGitChange]);
 
   const loadUpdatesStatus = useCallback(async () => {
     try {
@@ -56,9 +76,18 @@ export default function SystemSecurityTab({ onUpdatesCountChange }) {
   }, []);
 
   useEffect(() => {
+    loadSelfGitStatus();
     loadUpdatesStatus();
     loadAuditAndSessions();
-  }, [loadUpdatesStatus, loadAuditAndSessions]);
+  }, [loadSelfGitStatus, loadUpdatesStatus, loadAuditAndSessions]);
+
+  useEffect(() => {
+    if (selfGit?.job?.state !== 'running') return undefined;
+    const timer = setInterval(() => {
+      loadSelfGitStatus();
+    }, 1800);
+    return () => clearInterval(timer);
+  }, [selfGit?.job?.state, loadSelfGitStatus]);
 
   useEffect(() => {
     if (updates?.job?.state !== 'running') return undefined;
@@ -67,6 +96,32 @@ export default function SystemSecurityTab({ onUpdatesCountChange }) {
     }, 2200);
     return () => clearInterval(timer);
   }, [updates?.job?.state, loadUpdatesStatus]);
+
+  const handleCheckSelfGit = async () => {
+    setGitError('');
+    setCheckingGit(true);
+    try {
+      const res = await apiFetch('/api/git/self/check', { method: 'POST' });
+      setSelfGit(res);
+      if (onSelfGitChange && res.repo) {
+        onSelfGitChange(Boolean(res.repo.updateAvailable), res.repo.behind || 0);
+      }
+    } catch (err) {
+      setGitError(err.message);
+    } finally {
+      setCheckingGit(false);
+    }
+  };
+
+  const handleStartSelfUpdate = async () => {
+    setGitError('');
+    try {
+      const res = await apiFetch('/api/git/self/update', { method: 'POST' });
+      setSelfGit((prev) => ({ ...(prev || {}), job: res.job }));
+    } catch (err) {
+      setGitError(err.message);
+    }
+  };
 
   const handleRefreshApt = async () => {
     setAptError('');
@@ -130,11 +185,167 @@ export default function SystemSecurityTab({ onUpdatesCountChange }) {
     }
   };
 
+  const repo = selfGit?.repo;
+  const selfJobRunning = selfGit?.job?.state === 'running';
   const jobRunning = updates?.job?.state === 'running';
   const pkgCount = updates?.packages?.length || 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+      {/* 0. Runpier Dashboard Git Repository Version & Self-Update */}
+      <article className="m3-glass-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.85rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <div
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--primary-container)',
+                color: 'var(--on-primary-container)',
+              }}
+            >
+              <GitBranch size={19} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+                <strong style={{ fontSize: '0.96rem' }}>Version de Runpier Dashboard (Dépôt Git)</strong>
+
+                {repo && (
+                  <>
+                    <span className="chip small round mono" style={{ margin: 0, height: '1.45rem', fontSize: '0.71rem' }}>
+                      {repo.branch} · {repo.localCommit}
+                    </span>
+
+                    {repo.updateAvailable ? (
+                      <span
+                        className="chip small round mono"
+                        style={{
+                          margin: 0,
+                          height: '1.45rem',
+                          fontSize: '0.71rem',
+                          fontWeight: 700,
+                          background: '#f59e0b',
+                          color: '#111827',
+                          border: 'none',
+                        }}
+                      >
+                        <ArrowUpCircle size={12} />
+                        <span>
+                          Nouvelle version (+{repo.behind} commit{repo.behind > 1 ? 's' : ''} → {repo.remoteCommit})
+                        </span>
+                      </span>
+                    ) : repo.upToDate ? (
+                      <span
+                        className="chip small round"
+                        style={{
+                          margin: 0,
+                          height: '1.45rem',
+                          fontSize: '0.71rem',
+                          fontWeight: 600,
+                          background: 'color-mix(in srgb, #22c55e 18%, transparent)',
+                          color: '#22c55e',
+                          border: '1px solid color-mix(in srgb, #22c55e 38%, transparent)',
+                        }}
+                      >
+                        <CheckCircle2 size={12} />
+                        <span>À jour avec GitHub</span>
+                      </span>
+                    ) : null}
+                  </>
+                )}
+              </div>
+
+              <div style={{ fontSize: '0.76rem', opacity: 0.74, marginTop: 2 }}>
+                {repo?.updateAvailable && repo.latestRemoteMessage
+                  ? `Dernier commit distant : « ${repo.latestRemoteMessage} »`
+                  : repo?.remoteUrl
+                    ? `Source : ${repo.remoteUrl}`
+                    : 'Vérification du dépôt Git de Runpier Dashboard...'}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+            <button
+              type="button"
+              disabled={checkingGit || selfJobRunning}
+              className="small tonal round"
+              onClick={handleCheckSelfGit}
+              style={{ margin: 0 }}
+            >
+              <RefreshCw size={14} className={checkingGit ? 'spin' : ''} />
+              <span>Vérifier GitHub</span>
+            </button>
+
+            {repo?.hasUpstream && (
+              <button
+                type="button"
+                disabled={selfJobRunning}
+                className={`small round ${repo.updateAvailable ? 'fill' : 'border'}`}
+                onClick={handleStartSelfUpdate}
+                style={{ margin: 0 }}
+              >
+                {selfJobRunning ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                <span>
+                  {selfJobRunning
+                    ? 'Mise à jour...'
+                    : repo.updateAvailable
+                      ? 'Mettre à jour Runpier'
+                      : 'Pull & Recompiler'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gitError && (
+          <div
+            style={{
+              marginTop: '0.85rem',
+              padding: '0.7rem 0.9rem',
+              borderRadius: 14,
+              background: 'var(--error-container)',
+              color: 'var(--on-error-container)',
+              fontSize: '0.8rem',
+            }}
+          >
+            {gitError}
+          </div>
+        )}
+
+        {selfGit?.job?.logs?.length > 0 && (
+          <pre
+            className="mono"
+            style={{
+              marginTop: '0.9rem',
+              marginBottom: 0,
+              padding: '0.85rem 1rem',
+              borderRadius: 16,
+              background: '#090d16',
+              color: '#e2e8f0',
+              fontSize: '0.74rem',
+              maxHeight: 200,
+              overflowY: 'auto',
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            {selfGit.job.logs.join('\n')}
+          </pre>
+        )}
+      </article>
+
       {/* 1. APT System Updates */}
       <article className="m3-glass-card">
         <div

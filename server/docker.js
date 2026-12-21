@@ -8,6 +8,7 @@ const execFileAsync = promisify(execFile);
 const ALLOWED_ACTIONS = new Set(['start', 'stop', 'restart']);
 const CONTAINER_ID_RE = /^[a-f0-9]{12,64}$/;
 const STACK_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,38}$/;
+const SAFE_GIT_URL_RE = /^https:\/\/[a-zA-Z0-9._-]+(\/[a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=-]+)+$/;
 const ALLOWED_CONFIG_FILENAMES = new Set([
   'docker-compose.yml',
   'docker-compose.yaml',
@@ -18,8 +19,13 @@ const ALLOWED_CONFIG_FILENAMES = new Set([
   'Caddyfile',
 ]);
 
+// Registry Digest Cache: imageName -> { localDigest, remoteDigest, updateAvailable, upToDate, checkedAt, error }
+const imageDigestCache = new Map();
+const DIGEST_TTL_MS = 15 * 60 * 1000; // 15 min
+let checkInFlightPromise = null;
+
 const dockerJob = {
-  state: 'idle', // 'idle' | 'running' | 'succeeded' | 'failed'
+  state: 'idle',
   target: null,
   startedAt: null,
   finishedAt: null,
@@ -86,6 +92,97 @@ function parseLabelsMap(labelsStr) {
   return out;
 }
 
+async function inspectSingleImageUpdate(imageRef) {
+  if (!imageRef || /^[a-f0-9]{12,64}$/.test(imageRef)) {
+    return null;
+  }
+  try {
+    const [{ stdout: localOut }, { stdout: remoteOut }] = await Promise.all([
+      runDockerCmd(['image', 'inspect', imageRef, '--format', '{{json .RepoDigests}}'], 5000),
+      runDockerCmd(
+        ['buildx', 'imagetools', 'inspect', imageRef, '--format', '{{.Manifest.Digest}}'],
+        10000
+      ),
+    ]);
+
+    const repoDigests = JSON.parse(localOut.trim() || '[]');
+    const localHashes = (Array.isArray(repoDigests) ? repoDigests : [])
+      .map((d) => {
+        const at = String(d).indexOf('@');
+        return at !== -1 ? String(d).slice(at + 1).trim() : '';
+      })
+      .filter(Boolean);
+
+    const remoteDigest = remoteOut.trim();
+    if (!remoteDigest.startsWith('sha256:') || localHashes.length === 0) {
+      return null;
+    }
+
+    const matches = localHashes.includes(remoteDigest);
+    const entry = {
+      checked: true,
+      upToDate: matches,
+      updateAvailable: !matches,
+      localDigest: localHashes[0],
+      remoteDigest,
+      localShort: localHashes[0].replace('sha256:', '').slice(0, 10),
+      remoteShort: remoteDigest.replace('sha256:', '').slice(0, 10),
+      checkedAt: Date.now(),
+    };
+    imageDigestCache.set(imageRef, entry);
+    return entry;
+  } catch (err) {
+    const fallback = {
+      checked: true,
+      upToDate: null,
+      updateAvailable: false,
+      error: err.message,
+      checkedAt: Date.now(),
+    };
+    imageDigestCache.set(imageRef, fallback);
+    return fallback;
+  }
+}
+
+export async function checkDockerImageUpdates({ force = false } = {}) {
+  if (checkInFlightPromise && !force) {
+    return checkInFlightPromise;
+  }
+
+  checkInFlightPromise = (async () => {
+    try {
+      const { stdout } = await runDockerCmd(
+        ['ps', '-a', '--no-trunc', '--format', '{{.Image}}'],
+        5000
+      );
+      const uniqueImages = Array.from(
+        new Set(
+          stdout
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+        )
+      );
+
+      const now = Date.now();
+      const toInspect = uniqueImages.filter((img) => {
+        if (force) return true;
+        const cached = imageDigestCache.get(img);
+        return !cached || now - cached.checkedAt > DIGEST_TTL_MS;
+      });
+
+      await Promise.all(toInspect.map((img) => inspectSingleImageUpdate(img)));
+    } catch {
+      // Docker may be unavailable on local Windows dev
+    } finally {
+      checkInFlightPromise = null;
+    }
+    return listDockerContainers();
+  })();
+
+  return checkInFlightPromise;
+}
+
 async function discoverManagedStackDirs(containers) {
   const stacksMap = new Map();
 
@@ -106,7 +203,6 @@ async function discoverManagedStackDirs(containers) {
     }
   }
 
-  // Also include stacks created via Runpier under ~/docker-stacks/*
   const customRoot = path.join(os.homedir(), 'docker-stacks');
   try {
     const entries = await fs.readdir(customRoot, { withFileTypes: true });
@@ -114,7 +210,7 @@ async function discoverManagedStackDirs(containers) {
       if (!ent.isDirectory() || !STACK_SLUG_RE.test(ent.name)) continue;
       if (stacksMap.has(ent.name)) continue;
       const dir = path.join(customRoot, ent.name);
-      for (const fname of ['docker-compose.yml', 'compose.yaml', 'compose.yml']) {
+      for (const fname of ['docker-compose.yml', 'compose.yaml', 'compose.yml', 'docker-compose.yaml']) {
         const candidate = path.join(dir, fname);
         try {
           await fs.access(candidate);
@@ -134,7 +230,6 @@ async function discoverManagedStackDirs(containers) {
     // ~/docker-stacks may not exist yet
   }
 
-  // List available safe config files in each stack directory
   const stacks = [];
   for (const st of stacksMap.values()) {
     const files = [];
@@ -143,9 +238,10 @@ async function discoverManagedStackDirs(containers) {
         await fs.access(path.join(st.workingDir, fname));
         files.push(fname);
       } catch {
-        // file absent
+        // absent
       }
     }
+    const updatesCount = st.containers.filter((c) => c.updateInfo?.updateAvailable).length;
     stacks.push({
       project: st.project,
       workingDir: st.workingDir,
@@ -153,10 +249,13 @@ async function discoverManagedStackDirs(containers) {
       availableFiles: files,
       containerCount: st.containers.length,
       runningCount: st.containers.filter((c) => c.state === 'running').length,
+      updatesCount,
     });
   }
 
-  stacks.sort((a, b) => a.project.localeCompare(b.project));
+  stacks.sort(
+    (a, b) => b.updatesCount - a.updatesCount || a.project.localeCompare(b.project)
+  );
   return { stacks, stacksMap };
 }
 
@@ -166,6 +265,9 @@ export async function listDockerContainers() {
       ['ps', '-a', '--no-trunc', '--format', '{{json .}}'],
       6000
     );
+    let hasUncachedImages = false;
+    const now = Date.now();
+
     const containers = stdout
       .split('\n')
       .map((l) => l.trim())
@@ -175,11 +277,17 @@ export async function listDockerContainers() {
           const raw = JSON.parse(line);
           const labels = parseLabelsMap(raw.Labels);
           const cfgFiles = labels['com.docker.compose.project.config_files'] || '';
+          const image = String(raw.Image || '');
+          const cached = imageDigestCache.get(image);
+          if (!cached || now - cached.checkedAt > DIGEST_TTL_MS) {
+            hasUncachedImages = true;
+          }
+
           return {
             id: String(raw.ID || '').slice(0, 12),
             fullId: String(raw.ID || ''),
             name: String(raw.Names || ''),
-            image: String(raw.Image || ''),
+            image,
             state: String(raw.State || '').toLowerCase(),
             status: String(raw.Status || ''),
             ports: String(raw.Ports || ''),
@@ -188,6 +296,7 @@ export async function listDockerContainers() {
             composeWorkingDir: labels['com.docker.compose.project.working_dir'] || null,
             composeConfigFile: cfgFiles ? cfgFiles.split(',')[0].trim() : null,
             createdAt: String(raw.CreatedAt || ''),
+            updateInfo: cached || { checked: false, checking: true, updateAvailable: false },
           };
         } catch {
           return null;
@@ -195,7 +304,15 @@ export async function listDockerContainers() {
       })
       .filter(Boolean);
 
+    // Kick off non-blocking background digest check if stale/empty
+    if (hasUncachedImages && !checkInFlightPromise) {
+      checkDockerImageUpdates({ force: false }).catch(() => {});
+    }
+
     containers.sort((a, b) => {
+      const aUpd = a.updateInfo?.updateAvailable ? 1 : 0;
+      const bUpd = b.updateInfo?.updateAvailable ? 1 : 0;
+      if (aUpd !== bUpd) return bUpd - aUpd;
       const aRun = a.state === 'running' ? 1 : 0;
       const bRun = b.state === 'running' ? 1 : 0;
       if (aRun !== bRun) return bRun - aRun;
@@ -203,11 +320,14 @@ export async function listDockerContainers() {
     });
 
     const { stacks } = await discoverManagedStackDirs(containers);
+    const updatesCount = containers.filter((c) => c.updateInfo?.updateAvailable).length;
 
     return {
       available: true,
       containers,
       stacks,
+      updatesCount,
+      checkingUpdates: Boolean(checkInFlightPromise),
       job: getDockerJobStatus(),
     };
   } catch (err) {
@@ -216,6 +336,8 @@ export async function listDockerContainers() {
       error: process.platform === 'win32' ? 'Docker Desktop non actif en local' : err.message,
       containers: [],
       stacks: [],
+      updatesCount: 0,
+      checkingUpdates: false,
       job: getDockerJobStatus(),
     };
   }
@@ -270,9 +392,6 @@ export async function getDockerContainerLogs(containerId, lines = 80) {
   };
 }
 
-// =========================================================
-// DOCKER STACK CONFIG FILE READ / VALIDATED WRITE / CREATE
-// =========================================================
 export async function readDockerStackFile(projectName, fileName) {
   const stack = await resolveVerifiedStack(projectName);
   const cleanFile = String(fileName || '').trim();
@@ -297,7 +416,12 @@ export async function readDockerStackFile(projectName, fileName) {
   }
 }
 
-export async function writeDockerStackFile(projectName, fileName, content, { redeploy = false } = {}) {
+export async function writeDockerStackFile(
+  projectName,
+  fileName,
+  content,
+  { redeploy = false } = {}
+) {
   const stack = await resolveVerifiedStack(projectName);
   const cleanFile = String(fileName || '').trim();
   if (!ALLOWED_CONFIG_FILENAMES.has(cleanFile)) {
@@ -334,12 +458,11 @@ export async function writeDockerStackFile(projectName, fileName, content, { red
     }
   }
 
-  // Backup existing file before replacing
   try {
     await fs.copyFile(targetPath, `${targetPath}.bak`);
     await fs.chmod(`${targetPath}.bak`, 0o600).catch(() => {});
   } catch {
-    // file didn't exist yet (e.g. new .env)
+    // didn't exist yet
   }
 
   await fs.chmod(tmpPath, 0o600).catch(() => {});
@@ -352,7 +475,13 @@ export async function writeDockerStackFile(projectName, fileName, content, { red
   return { saved: true, redeployStarted: Boolean(redeploy), job: getDockerJobStatus() };
 }
 
-export async function createNewDockerStack({ projectName, composeContent, envContent = '' }) {
+export async function createNewDockerStack({
+  projectName,
+  sourceType = 'compose',
+  gitUrl = '',
+  composeContent = '',
+  envContent = '',
+}) {
   const slug = String(projectName || '').trim().toLowerCase();
   if (!STACK_SLUG_RE.test(slug)) {
     throw new Error(
@@ -360,7 +489,10 @@ export async function createNewDockerStack({ projectName, composeContent, envCon
     );
   }
 
-  const stackDir = path.join(os.homedir(), 'docker-stacks', slug);
+  const parentRoot = path.join(os.homedir(), 'docker-stacks');
+  await fs.mkdir(parentRoot, { recursive: true, mode: 0o700 });
+  const stackDir = path.join(parentRoot, slug);
+
   try {
     await fs.access(stackDir);
     throw new Error(`Le dossier ~/docker-stacks/${slug} existe déjà.`);
@@ -368,17 +500,53 @@ export async function createNewDockerStack({ projectName, composeContent, envCon
     if (err.code !== 'ENOENT') throw err;
   }
 
-  await fs.mkdir(stackDir, { recursive: true, mode: 0o700 });
-  const composePath = path.join(stackDir, 'docker-compose.yml');
-  const envPath = path.join(stackDir, '.env');
+  if (sourceType === 'git') {
+    const cleanUrl = String(gitUrl || '').trim();
+    if (!SAFE_GIT_URL_RE.test(cleanUrl)) {
+      throw new Error('Veuillez saisir une URL Git HTTPS valide (https://...).');
+    }
+    await execFileAsync('git', ['clone', '--depth', '1', cleanUrl, stackDir], {
+      timeout: 60000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+  } else {
+    await fs.mkdir(stackDir, { recursive: true, mode: 0o700 });
+    await fs.writeFile(
+      path.join(stackDir, 'docker-compose.yml'),
+      String(composeContent || ''),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  }
 
-  await fs.writeFile(composePath, String(composeContent || ''), { encoding: 'utf8', mode: 0o600 });
   if (String(envContent || '').trim()) {
-    await fs.writeFile(envPath, String(envContent), { encoding: 'utf8', mode: 0o600 });
+    await fs.writeFile(path.join(stackDir, '.env'), String(envContent), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  }
+
+  // Locate compose file and validate syntax
+  let foundCompose = null;
+  for (const fname of ['docker-compose.yml', 'compose.yaml', 'compose.yml', 'docker-compose.yaml']) {
+    const candidate = path.join(stackDir, fname);
+    try {
+      await fs.access(candidate);
+      foundCompose = candidate;
+      break;
+    } catch {
+      // try next
+    }
+  }
+
+  if (!foundCompose) {
+    await fs.rm(stackDir, { recursive: true, force: true }).catch(() => {});
+    throw new Error(
+      'Aucun fichier docker-compose.yml ou compose.yaml trouvé dans ce dépôt.'
+    );
   }
 
   try {
-    await runDockerCmd(['compose', '-f', composePath, 'config', '-q'], 10000, stackDir);
+    await runDockerCmd(['compose', '-f', foundCompose, 'config', '-q'], 12000, stackDir);
   } catch (err) {
     await fs.rm(stackDir, { recursive: true, force: true }).catch(() => {});
     const detail = err.stderr || err.message || 'YAML invalide';
@@ -389,9 +557,6 @@ export async function createNewDockerStack({ projectName, composeContent, envCon
   return listDockerContainers();
 }
 
-// =========================================================
-// DOCKER PULL & RECREATE BACKGROUND JOB
-// =========================================================
 export function startDockerUpdateJob({ projectName = null, pullImages = true } = {}) {
   if (dockerJob.state === 'running') {
     throw new Error('Une opération Docker est déjà en cours.');
@@ -448,6 +613,10 @@ export function startDockerUpdateJob({ projectName = null, pullImages = true } =
           appendJobLog(`[Runpier] Stack ${st.project} opérationnelle.`);
         }
       }
+
+      // Clear digest cache so fresh RepoDigests are re-evaluated
+      imageDigestCache.clear();
+      await checkDockerImageUpdates({ force: true }).catch(() => {});
 
       dockerJob.exitCode = lastCode;
       dockerJob.finishedAt = Date.now();

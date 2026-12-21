@@ -13,28 +13,96 @@ import {
   Plus,
   X,
   Check,
+  CheckCircle2,
+  ArrowUpCircle,
   Layers,
+  GitBranch,
+  Lock,
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import LogsModal from './LogsModal.jsx';
 
-const DEFAULT_NEW_COMPOSE = `services:
-  app:
+const COMPOSE_TEMPLATES = [
+  {
+    id: 'generic',
+    label: 'Service Web (Nginx)',
+    defaultName: 'mon-site',
+    localPort: 8090,
+    yaml: `services:
+  web:
     image: nginx:alpine
     ports:
       - "127.0.0.1:8090:80"
     restart: unless-stopped
-`;
+`,
+  },
+  {
+    id: 'uptime-kuma',
+    label: 'Uptime Kuma',
+    defaultName: 'uptime-kuma',
+    localPort: 3001,
+    yaml: `services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+`,
+  },
+  {
+    id: 'vaultwarden',
+    label: 'Vaultwarden',
+    defaultName: 'vaultwarden',
+    localPort: 8222,
+    yaml: `services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    environment:
+      DOMAIN: "https://rpi4.orthrus-betelgeuse.ts.net"
+      SIGNUPS_ALLOWED: "false"
+    ports:
+      - "127.0.0.1:8222:80"
+    volumes:
+      - ./vw-data:/data
+    restart: unless-stopped
+`,
+  },
+  {
+    id: 'stirling-pdf',
+    label: 'Stirling-PDF',
+    defaultName: 'stirling-pdf',
+    localPort: 8085,
+    yaml: `services:
+  stirling-pdf:
+    image: frooodle/s-pdf:latest
+    ports:
+      - "127.0.0.1:8085:8080"
+    volumes:
+      - ./configs:/configs
+    restart: unless-stopped
+`,
+  },
+];
 
-export default function DockerTab({ onCountChange }) {
+export default function DockerTab({
+  suggestedNextPort = 3700,
+  onCountChange,
+  onUpdatesChange,
+  onAppRegistered,
+}) {
   const [data, setData] = useState({
     available: true,
     containers: [],
     stacks: [],
+    updatesCount: 0,
+    checkingUpdates: false,
     job: null,
     error: '',
   });
   const [loading, setLoading] = useState(true);
+  const [checkingVersions, setCheckingVersions] = useState(false);
   const [busyKey, setBusyKey] = useState('');
   const [actionError, setActionError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -62,29 +130,56 @@ export default function DockerTab({ onCountChange }) {
 
   // Create New Stack modal
   const [newStackOpen, setNewStackOpen] = useState(false);
+  const [newStackSource, setNewStackSource] = useState('compose'); // 'compose' | 'git'
   const [newStackName, setNewStackName] = useState('');
-  const [newStackCompose, setNewStackCompose] = useState(DEFAULT_NEW_COMPOSE);
+  const [newStackGitUrl, setNewStackGitUrl] = useState('');
+  const [newStackCompose, setNewStackCompose] = useState(COMPOSE_TEMPLATES[0].yaml);
   const [newStackEnv, setNewStackEnv] = useState('');
+  const [regEnabled, setRegEnabled] = useState(true);
+  const [regDisplayName, setRegDisplayName] = useState('');
+  const [regLocalPort, setRegLocalPort] = useState('8090');
+  const [regHttpsPort, setRegHttpsPort] = useState(String(suggestedNextPort || 3700));
+  const [regCategory, setRegCategory] = useState('Conteneurs');
   const [creatingStack, setCreatingStack] = useState(false);
+
+  const syncParentCounts = useCallback(
+    (res) => {
+      if (!res) return;
+      if (onCountChange && Array.isArray(res.containers)) {
+        onCountChange(res.containers.filter((c) => c.state === 'running').length);
+      }
+      if (onUpdatesChange && typeof res.updatesCount === 'number') {
+        onUpdatesChange(res.updatesCount);
+      }
+    },
+    [onCountChange, onUpdatesChange]
+  );
 
   const loadContainers = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiFetch('/api/docker/containers');
       setData(res);
-      if (onCountChange && Array.isArray(res.containers)) {
-        onCountChange(res.containers.filter((c) => c.state === 'running').length);
-      }
+      syncParentCounts(res);
     } catch (err) {
       setActionError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [onCountChange]);
+  }, [syncParentCounts]);
 
   useEffect(() => {
     loadContainers();
   }, [loadContainers]);
+
+  // Auto-refresh once when background registry digest check completes
+  useEffect(() => {
+    if (!data.checkingUpdates) return undefined;
+    const timer = setTimeout(() => {
+      loadContainers();
+    }, 3600);
+    return () => clearTimeout(timer);
+  }, [data.checkingUpdates, loadContainers]);
 
   // Poll live Docker pull/redeploy job while running
   useEffect(() => {
@@ -103,6 +198,27 @@ export default function DockerTab({ onCountChange }) {
     return () => clearInterval(timer);
   }, [data.job?.state, loadContainers]);
 
+  const handleCheckRemoteVersions = async () => {
+    setActionError('');
+    setSuccessMsg('');
+    setCheckingVersions(true);
+    try {
+      const res = await apiFetch('/api/docker/check-updates', { method: 'POST' });
+      setData(res);
+      syncParentCounts(res);
+      const count = res.updatesCount || 0;
+      setSuccessMsg(
+        count > 0
+          ? `Vérification terminée : ${count} conteneur(s) disposent d’une image plus récente sur le registre distant.`
+          : 'Toutes vos images Docker locales correspondent aux derniers digests distants.'
+      );
+    } catch (err) {
+      setActionError(err.message || 'Impossible de vérifier les registres Docker.');
+    } finally {
+      setCheckingVersions(false);
+    }
+  };
+
   const handleAction = async (container, action) => {
     setActionError('');
     setSuccessMsg('');
@@ -114,9 +230,7 @@ export default function DockerTab({ onCountChange }) {
         { method: 'POST' }
       );
       setData(res);
-      if (onCountChange && Array.isArray(res.containers)) {
-        onCountChange(res.containers.filter((c) => c.state === 'running').length);
-      }
+      syncParentCounts(res);
     } catch (err) {
       setActionError(err.message || 'Échec de l’action Docker.');
     } finally {
@@ -220,6 +334,23 @@ export default function DockerTab({ onCountChange }) {
     }
   };
 
+  const openNewStackModal = () => {
+    setActionError('');
+    setRegHttpsPort(String(suggestedNextPort || 3700));
+    setNewStackOpen(true);
+  };
+
+  const applyTemplate = (tpl) => {
+    setNewStackCompose(tpl.yaml);
+    if (!newStackName) {
+      setNewStackName(tpl.defaultName);
+    }
+    if (!regDisplayName) {
+      setRegDisplayName(tpl.label);
+    }
+    setRegLocalPort(String(tpl.localPort));
+  };
+
   const handleCreateNewStack = async (e) => {
     e.preventDefault();
     setActionError('');
@@ -229,15 +360,36 @@ export default function DockerTab({ onCountChange }) {
         method: 'POST',
         body: {
           projectName: newStackName,
-          composeContent: newStackCompose,
+          sourceType: newStackSource,
+          gitUrl: newStackSource === 'git' ? newStackGitUrl.trim() : undefined,
+          composeContent: newStackSource === 'compose' ? newStackCompose : undefined,
           envContent: newStackEnv,
+          registerDashboard: regEnabled
+            ? {
+                enabled: true,
+                name: regDisplayName.trim() || newStackName.trim(),
+                localPort: Number(regLocalPort),
+                httpsPort: Number(regHttpsPort),
+                category: regCategory,
+              }
+            : { enabled: false },
         },
       });
       setData(res);
+      syncParentCounts(res);
       setNewStackOpen(false);
       setNewStackName('');
+      setNewStackGitUrl('');
       setNewStackEnv('');
-      setSuccessMsg('Nouvelle stack Docker Compose créée et déploiement démarré.');
+      setRegDisplayName('');
+      setSuccessMsg(
+        regEnabled
+          ? 'Stack Docker Compose déployée et raccourci HTTPS ajouté au dashboard !'
+          : 'Nouvelle stack Docker Compose créée et déploiement démarré.'
+      );
+      if (regEnabled && onAppRegistered) {
+        onAppRegistered();
+      }
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -246,6 +398,8 @@ export default function DockerTab({ onCountChange }) {
   };
 
   const runningCount = data.containers.filter((c) => c.state === 'running').length;
+  const updatesCount = data.updatesCount || 0;
+  const isCheckingAny = checkingVersions || data.checkingUpdates;
   const jobRunning = data.job?.state === 'running';
 
   return (
@@ -277,11 +431,57 @@ export default function DockerTab({ onCountChange }) {
               <Container size={19} />
             </div>
             <div>
-              <strong style={{ fontSize: '0.96rem' }}>
-                Docker & Compose ({runningCount}/{data.containers.length} conteneurs actifs)
-              </strong>
-              <div style={{ fontSize: '0.77rem', opacity: 0.72 }}>
-                Mise à jour d’images (Pull & Up), édition des fichiers docker-compose / .env et journaux
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+                <strong style={{ fontSize: '0.96rem' }}>
+                  Docker & Compose ({runningCount}/{data.containers.length} actifs)
+                </strong>
+
+                {data.available && data.containers.length > 0 && (
+                  isCheckingAny ? (
+                    <span className="chip small round" style={{ margin: 0, height: '1.5rem', fontSize: '0.72rem' }}>
+                      <Loader2 size={12} className="spin" />
+                      <span>Vérification des registres...</span>
+                    </span>
+                  ) : updatesCount > 0 ? (
+                    <span
+                      className="chip small round"
+                      style={{
+                        margin: 0,
+                        height: '1.5rem',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        background: '#f59e0b',
+                        color: '#111827',
+                        border: 'none',
+                      }}
+                    >
+                      <ArrowUpCircle size={13} />
+                      <span>
+                        {updatesCount} nouvelle{updatesCount > 1 ? 's' : ''} image{updatesCount > 1 ? 's' : ''} dispo
+                      </span>
+                    </span>
+                  ) : (
+                    <span
+                      className="chip small round"
+                      style={{
+                        margin: 0,
+                        height: '1.5rem',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        background: 'color-mix(in srgb, #22c55e 18%, transparent)',
+                        color: '#22c55e',
+                        border: '1px solid color-mix(in srgb, #22c55e 38%, transparent)',
+                      }}
+                    >
+                      <CheckCircle2 size={13} />
+                      <span>Images à jour</span>
+                    </span>
+                  )
+                )}
+              </div>
+
+              <div style={{ fontSize: '0.77rem', opacity: 0.72, marginTop: 2 }}>
+                Comparaison des digests distants (Docker Hub / GHCR), déploiement Compose et édition .env
               </div>
             </div>
           </div>
@@ -290,24 +490,42 @@ export default function DockerTab({ onCountChange }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
               <button
                 type="button"
-                className="small tonal round"
-                onClick={() => setNewStackOpen(true)}
+                className="small fill round"
+                onClick={openNewStackModal}
                 style={{ margin: 0 }}
               >
                 <Plus size={14} />
-                <span>Nouvelle stack</span>
+                <span>Ajouter Docker Compose</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isCheckingAny || jobRunning}
+                className="small tonal round"
+                onClick={handleCheckRemoteVersions}
+                title="Comparer les digests SHA-256 locaux avec Docker Hub / GHCR sans télécharger les images"
+                style={{ margin: 0 }}
+              >
+                <RefreshCw size={14} className={isCheckingAny ? 'spin' : ''} />
+                <span>Vérifier versions</span>
               </button>
 
               {data.stacks?.length > 0 && (
                 <button
                   type="button"
                   disabled={jobRunning}
-                  className="small fill round"
+                  className={`small round ${updatesCount > 0 ? 'fill' : 'tonal'}`}
                   onClick={() => handleUpdateStack(null)}
                   style={{ margin: 0 }}
                 >
                   {jobRunning ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-                  <span>{jobRunning ? 'Mise à jour...' : 'Tout mettre à jour'}</span>
+                  <span>
+                    {jobRunning
+                      ? 'Mise à jour...'
+                      : updatesCount > 0
+                        ? `Tout mettre à jour (${updatesCount})`
+                        : 'Tout mettre à jour'}
+                  </span>
                 </button>
               )}
 
@@ -413,91 +631,146 @@ export default function DockerTab({ onCountChange }) {
           {/* Stacks Docker Compose (Config Editor & Pull/Update per Stack) */}
           {data.stacks?.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 700, opacity: 0.7, textTransform: 'uppercase', letterSpacing: '0.04em', paddingLeft: 4 }}>
+              <div
+                style={{
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  opacity: 0.7,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                  paddingLeft: 4,
+                }}
+              >
                 Stacks Docker Compose ({data.stacks.length})
               </div>
 
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
                   gap: '0.85rem',
                 }}
               >
-                {data.stacks.map((st) => (
-                  <article key={st.project} className="m3-glass-card">
-                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                          <Layers size={16} style={{ color: 'var(--primary)' }} />
-                          <strong style={{ fontSize: '0.95rem' }}>{st.project}</strong>
-                          <span className="chip small round tabular-nums" style={{ margin: 0, height: '1.4rem', fontSize: '0.7rem' }}>
-                            {st.runningCount}/{st.containerCount} actifs
-                          </span>
-                        </div>
-                        <div
-                          className="mono"
-                          style={{
-                            fontSize: '0.72rem',
-                            opacity: 0.68,
-                            marginTop: 4,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {st.workingDir}
+                {data.stacks.map((st) => {
+                  const hasUpdate = (st.updatesCount || 0) > 0;
+                  return (
+                    <article key={st.project} className="m3-glass-card">
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+                            <Layers size={16} style={{ color: 'var(--primary)' }} />
+                            <strong style={{ fontSize: '0.95rem' }}>{st.project}</strong>
+                            <span className="chip small round tabular-nums" style={{ margin: 0, height: '1.4rem', fontSize: '0.7rem' }}>
+                              {st.runningCount}/{st.containerCount} actifs
+                            </span>
+
+                            {hasUpdate ? (
+                              <span
+                                className="chip small round"
+                                style={{
+                                  margin: 0,
+                                  height: '1.4rem',
+                                  fontSize: '0.69rem',
+                                  fontWeight: 700,
+                                  background: '#f59e0b',
+                                  color: '#111827',
+                                  border: 'none',
+                                }}
+                              >
+                                <ArrowUpCircle size={12} />
+                                <span>{st.updatesCount} màj dispo</span>
+                              </span>
+                            ) : st.containerCount > 0 && !isCheckingAny ? (
+                              <span
+                                className="chip small round"
+                                style={{
+                                  margin: 0,
+                                  height: '1.4rem',
+                                  fontSize: '0.69rem',
+                                  color: '#22c55e',
+                                  background: 'color-mix(in srgb, #22c55e 14%, transparent)',
+                                  border: 'none',
+                                }}
+                              >
+                                <Check size={12} />
+                                <span>À jour</span>
+                              </span>
+                            ) : null}
+                          </div>
+                          <div
+                            className="mono"
+                            style={{
+                              fontSize: '0.72rem',
+                              opacity: 0.68,
+                              marginTop: 4,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {st.workingDir}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        marginTop: '0.9rem',
-                        paddingTop: '0.7rem',
-                        borderTop: '1px solid color-mix(in srgb, var(--outline-variant) 38%, transparent)',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className="small tonal round"
-                        onClick={() => openStackConfig(st)}
-                        style={{ margin: 0 }}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                          marginTop: '0.9rem',
+                          paddingTop: '0.7rem',
+                          borderTop: '1px solid color-mix(in srgb, var(--outline-variant) 38%, transparent)',
+                        }}
                       >
-                        <FileCode2 size={14} />
-                        <span>Config & .env</span>
-                      </button>
+                        <button
+                          type="button"
+                          className="small tonal round"
+                          onClick={() => openStackConfig(st)}
+                          style={{ margin: 0 }}
+                        >
+                          <FileCode2 size={14} />
+                          <span>Config & .env</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={jobRunning}
-                        className="small border round"
-                        onClick={() => handleUpdateStack(st.project)}
-                        style={{ margin: 0 }}
-                      >
-                        <Download size={14} />
-                        <span>Pull & Mettre à jour</span>
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                        <button
+                          type="button"
+                          disabled={jobRunning}
+                          className={`small round ${hasUpdate ? 'fill' : 'border'}`}
+                          onClick={() => handleUpdateStack(st.project)}
+                          style={{ margin: 0 }}
+                        >
+                          <Download size={14} />
+                          <span>{hasUpdate ? 'Mettre à jour la stack' : 'Pull & Redéployer'}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* Individual Containers */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-            <div style={{ fontSize: '0.78rem', fontWeight: 700, opacity: 0.7, textTransform: 'uppercase', letterSpacing: '0.04em', paddingLeft: 4 }}>
+            <div
+              style={{
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                opacity: 0.7,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                paddingLeft: 4,
+              }}
+            >
               Conteneurs ({data.containers.length})
             </div>
 
             {data.containers.map((c) => {
               const isRunning = c.state === 'running';
+              const upd = c.updateInfo;
               return (
                 <article key={c.fullId || c.id} className="m3-glass-card">
                   <div
@@ -524,10 +797,53 @@ export default function DockerTab({ onCountChange }) {
                           {c.id}
                         </span>
                         {c.composeProject && (
-                          <span className="chip small round fill" style={{ margin: 0, height: '1.45rem' }}>
+                          <span className="chip small round tonal" style={{ margin: 0, height: '1.45rem' }}>
                             {c.composeProject}
                           </span>
                         )}
+
+                        {/* At-a-glance Registry Digest Version Badge */}
+                        {upd?.updateAvailable ? (
+                          <span
+                            className="chip small round mono"
+                            title={`Digest local : ${upd.localDigest}\nDigest distant : ${upd.remoteDigest}`}
+                            style={{
+                              margin: 0,
+                              height: '1.45rem',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              background: '#f59e0b',
+                              color: '#111827',
+                              border: 'none',
+                            }}
+                          >
+                            <ArrowUpCircle size={12} />
+                            <span>
+                              Nouvelle image ({upd.localShort} → {upd.remoteShort})
+                            </span>
+                          </span>
+                        ) : upd?.upToDate ? (
+                          <span
+                            className="chip small round mono"
+                            title={`Image à jour (${upd.localDigest})`}
+                            style={{
+                              margin: 0,
+                              height: '1.45rem',
+                              fontSize: '0.7rem',
+                              color: '#22c55e',
+                              background: 'color-mix(in srgb, #22c55e 14%, transparent)',
+                              border: 'none',
+                            }}
+                          >
+                            <Check size={12} />
+                            <span>À jour ({upd.localShort})</span>
+                          </span>
+                        ) : isCheckingAny ? (
+                          <span className="chip small round" style={{ margin: 0, height: '1.45rem', fontSize: '0.68rem', opacity: 0.75 }}>
+                            <Loader2 size={11} className="spin" />
+                            <span>Vérif...</span>
+                          </span>
+                        ) : null}
                       </div>
 
                       <div className="mono" style={{ fontSize: '0.76rem', opacity: 0.72, marginTop: 4 }}>
@@ -541,6 +857,19 @@ export default function DockerTab({ onCountChange }) {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
+                      {upd?.updateAvailable && c.composeProject && (
+                        <button
+                          type="button"
+                          disabled={jobRunning}
+                          className="small fill round"
+                          onClick={() => handleUpdateStack(c.composeProject)}
+                          style={{ margin: 0 }}
+                        >
+                          <Download size={14} />
+                          <span>Mettre à jour</span>
+                        </button>
+                      )}
+
                       {!isRunning ? (
                         <button
                           type="button"
@@ -634,7 +963,6 @@ export default function DockerTab({ onCountChange }) {
               </button>
             </div>
 
-            {/* File Selector Chips */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.8rem' }}>
               {cfgModal.files.map((fname) => (
                 <button
@@ -719,18 +1047,23 @@ export default function DockerTab({ onCountChange }) {
         </div>
       )}
 
-      {/* New Docker Compose Stack Modal */}
+      {/* Enhanced New Docker Compose Stack Modal (YAML Templates or Git Repo + Auto HTTPS Proxy) */}
       {newStackOpen && (
-        <div className="m3-modal-backdrop" onClick={() => setNewStackOpen(false)}>
+        <div className="m3-modal-backdrop" onClick={() => !creatingStack && setNewStackOpen(false)}>
           <div
             className="m3-dialog-box"
-            style={{ maxWidth: 700 }}
+            style={{ maxWidth: 720, maxHeight: '90vh', overflowY: 'auto' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.9rem' }}>
-              <h5 style={{ margin: 0, fontWeight: 700, fontSize: '1.08rem' }}>
-                Déployer une nouvelle stack Docker Compose
-              </h5>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem' }}>
+              <div>
+                <h5 style={{ margin: 0, fontWeight: 700, fontSize: '1.08rem' }}>
+                  Ajouter une application Docker Compose
+                </h5>
+                <div style={{ fontSize: '0.75rem', opacity: 0.72, marginTop: 2 }}>
+                  Déploiement isolé dans ~/docker-stacks/&lt;nom&gt; avec validation YAML et proxy HTTPS optionnel
+                </div>
+              </div>
               <button
                 type="button"
                 className="circle small transparent"
@@ -742,9 +1075,31 @@ export default function DockerTab({ onCountChange }) {
             </div>
 
             <form onSubmit={handleCreateNewStack} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {/* Source Mode Toggle */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  className={`chip round ${newStackSource === 'compose' ? 'fill' : ''}`}
+                  onClick={() => setNewStackSource('compose')}
+                  style={{ margin: 0 }}
+                >
+                  <FileCode2 size={14} />
+                  <span>Éditeur / Modèle YAML</span>
+                </button>
+                <button
+                  type="button"
+                  className={`chip round ${newStackSource === 'git' ? 'fill' : ''}`}
+                  onClick={() => setNewStackSource('git')}
+                  style={{ margin: 0 }}
+                >
+                  <GitBranch size={14} />
+                  <span>Cloner un dépôt Git HTTPS</span>
+                </button>
+              </div>
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.75rem', opacity: 0.78, marginBottom: 4 }}>
-                  Nom du projet (créé dans ~/docker-stacks/&lt;nom&gt;)
+                  Identifiant de la stack (minuscules, chiffres et tirets — créé dans ~/docker-stacks/&lt;nom&gt;)
                 </label>
                 <div className="field border round small" style={{ margin: 0 }}>
                   <input
@@ -752,48 +1107,82 @@ export default function DockerTab({ onCountChange }) {
                     required
                     placeholder="ex: uptime-kuma"
                     value={newStackName}
-                    onChange={(e) => setNewStackName(e.target.value)}
+                    onChange={(e) => setNewStackName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
                     className="mono"
                   />
                 </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', opacity: 0.78, marginBottom: 4 }}>
-                  docker-compose.yml
-                </label>
-                <textarea
-                  value={newStackCompose}
-                  onChange={(e) => setNewStackCompose(e.target.value)}
-                  spellCheck={false}
-                  className="mono"
-                  style={{
-                    width: '100%',
-                    minHeight: 200,
-                    boxSizing: 'border-box',
-                    padding: '0.85rem',
-                    borderRadius: 16,
-                    background: '#090d16',
-                    color: '#e2e8f0',
-                    border: '1px solid color-mix(in srgb, var(--outline-variant) 55%, transparent)',
-                    fontSize: '0.78rem',
-                  }}
-                />
-              </div>
+              {newStackSource === 'git' ? (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', opacity: 0.78, marginBottom: 4 }}>
+                    URL HTTPS du dépôt Git contenant un docker-compose.yml / compose.yaml
+                  </label>
+                  <div className="field border round small" style={{ margin: 0 }}>
+                    <input
+                      type="url"
+                      required
+                      placeholder="https://github.com/utilisateur/mon-service-docker.git"
+                      value={newStackGitUrl}
+                      onChange={(e) => setNewStackGitUrl(e.target.value)}
+                      className="mono"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', marginBottom: 6 }}>
+                    <label style={{ fontSize: '0.75rem', opacity: 0.78 }}>
+                      Contenu docker-compose.yml (préférer 127.0.0.1:PORT:PORT)
+                    </label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+                      {COMPOSE_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          className="chip small round"
+                          onClick={() => applyTemplate(tpl)}
+                          style={{ margin: 0, height: '1.45rem', fontSize: '0.7rem' }}
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    value={newStackCompose}
+                    onChange={(e) => setNewStackCompose(e.target.value)}
+                    spellCheck={false}
+                    className="mono"
+                    style={{
+                      width: '100%',
+                      minHeight: 185,
+                      boxSizing: 'border-box',
+                      padding: '0.85rem',
+                      borderRadius: 16,
+                      background: '#090d16',
+                      color: '#e2e8f0',
+                      border: '1px solid color-mix(in srgb, var(--outline-variant) 55%, transparent)',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.45,
+                    }}
+                  />
+                </div>
+              )}
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.75rem', opacity: 0.78, marginBottom: 4 }}>
-                  Variables .env (optionnel)
+                  Variables d’environnement .env (optionnel — permissions 0600)
                 </label>
                 <textarea
                   value={newStackEnv}
                   onChange={(e) => setNewStackEnv(e.target.value)}
-                  placeholder="KEY=valeur"
+                  placeholder="TZ=Europe/Paris&#10;SECRET_KEY=..."
                   spellCheck={false}
                   className="mono"
                   style={{
                     width: '100%',
-                    minHeight: 80,
+                    minHeight: 68,
                     boxSizing: 'border-box',
                     padding: '0.75rem',
                     borderRadius: 16,
@@ -803,6 +1192,111 @@ export default function DockerTab({ onCountChange }) {
                     fontSize: '0.78rem',
                   }}
                 />
+              </div>
+
+              {/* Optional Auto-Register on Dashboard + Tailscale HTTPS Serve */}
+              <div
+                style={{
+                  padding: '0.85rem 1rem',
+                  borderRadius: 18,
+                  background: 'color-mix(in srgb, var(--surface-container-high) 72%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--outline-variant) 42%, transparent)',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem', fontWeight: 700 }}>
+                    <Lock size={15} style={{ color: 'var(--primary)' }} />
+                    <span>Publier sur le dashboard avec un proxy HTTPS Tailscale</span>
+                  </span>
+                  <span className="m3-switch">
+                    <input
+                      type="checkbox"
+                      checked={regEnabled}
+                      onChange={(e) => setRegEnabled(e.target.checked)}
+                    />
+                    <span className="m3-switch-track" />
+                  </span>
+                </label>
+
+                {regEnabled && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                      gap: '0.65rem',
+                      marginTop: '0.8rem',
+                    }}
+                  >
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.71rem', opacity: 0.75, marginBottom: 3 }}>
+                        Nom affiché
+                      </label>
+                      <div className="field border round small" style={{ margin: 0 }}>
+                        <input
+                          type="text"
+                          placeholder={newStackName || 'Mon Service'}
+                          value={regDisplayName}
+                          onChange={(e) => setRegDisplayName(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.71rem', opacity: 0.75, marginBottom: 3 }}>
+                        Port local (127.0.0.1)
+                      </label>
+                      <div className="field border round small" style={{ margin: 0 }}>
+                        <input
+                          type="number"
+                          min="1"
+                          max="65535"
+                          required={regEnabled}
+                          value={regLocalPort}
+                          onChange={(e) => setRegLocalPort(e.target.value)}
+                          className="mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.71rem', opacity: 0.75, marginBottom: 3 }}>
+                        Port HTTPS Tailscale
+                      </label>
+                      <div className="field border round small" style={{ margin: 0 }}>
+                        <input
+                          type="number"
+                          min="81"
+                          max="65535"
+                          required={regEnabled}
+                          value={regHttpsPort}
+                          onChange={(e) => setRegHttpsPort(e.target.value)}
+                          className="mono"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.71rem', opacity: 0.75, marginBottom: 3 }}>
+                        Catégorie
+                      </label>
+                      <div className="field border round small" style={{ margin: 0 }}>
+                        <input
+                          type="text"
+                          value={regCategory}
+                          onChange={(e) => setRegCategory(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
@@ -816,7 +1310,7 @@ export default function DockerTab({ onCountChange }) {
                 </button>
                 <button type="submit" disabled={creatingStack} className="fill round" style={{ margin: 0 }}>
                   {creatingStack && <Loader2 size={15} className="spin" />}
-                  <span>Valider & Déployer</span>
+                  <span>Valider & Déployer (up -d)</span>
                 </button>
               </div>
             </form>

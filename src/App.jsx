@@ -15,6 +15,8 @@ import {
   Cpu,
   Thermometer,
   User,
+  CheckCircle2,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { apiFetch, setUnauthorizedHandler } from './utils/api.js';
 import { resolveAppSecurity } from './utils/format.js';
@@ -65,12 +67,17 @@ export default function App() {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sidebar Badges
+  // Sidebar & At-a-Glance Version Badges
   const [dockerRunningCount, setDockerRunningCount] = useState(null);
+  const [dockerUpdatesCount, setDockerUpdatesCount] = useState(0);
   const [pm2OnlineCount, setPm2OnlineCount] = useState(null);
+  const [pm2UpdatesCount, setPm2UpdatesCount] = useState(0);
   const [usersCount, setUsersCount] = useState(null);
   const [pendingUpdatesCount, setPendingUpdatesCount] = useState(0);
   const [hasSecurityUpdates, setHasSecurityUpdates] = useState(false);
+  const [selfGitUpdateAvailable, setSelfGitUpdateAvailable] = useState(false);
+  const [selfGitBehind, setSelfGitBehind] = useState(0);
+  const [versionsCheckedOnce, setVersionsCheckedOnce] = useState(false);
 
   // Modals
   const [discovered, setDiscovered] = useState([]);
@@ -185,17 +192,28 @@ export default function App() {
   const fetchAdminCounts = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const [dk, pm, us, up] = await Promise.all([
+      const [dk, pm, us, up, sg] = await Promise.all([
         apiFetch('/api/docker/containers').catch(() => null),
         apiFetch('/api/pm2/processes').catch(() => null),
         apiFetch('/api/users').catch(() => null),
         apiFetch('/api/updates/status').catch(() => null),
+        apiFetch('/api/git/self').catch(() => null),
       ]);
       if (dk?.available && Array.isArray(dk.containers)) {
         setDockerRunningCount(dk.containers.filter((c) => c.state === 'running').length);
+        setDockerUpdatesCount(dk.updatesCount || 0);
+        if (dk.checkingUpdates) {
+          setTimeout(async () => {
+            const dkFollow = await apiFetch('/api/docker/containers').catch(() => null);
+            if (dkFollow?.available) {
+              setDockerUpdatesCount(dkFollow.updatesCount || 0);
+            }
+          }, 3800);
+        }
       }
       if (pm?.available && Array.isArray(pm.processes)) {
         setPm2OnlineCount(pm.processes.filter((p) => p.status === 'online').length);
+        setPm2UpdatesCount(pm.updatesCount || 0);
       }
       if (Array.isArray(us?.users)) {
         setUsersCount(us.users.length);
@@ -204,6 +222,11 @@ export default function App() {
         setPendingUpdatesCount(up.packages.length);
         setHasSecurityUpdates(up.securityCount > 0);
       }
+      if (sg?.repo) {
+        setSelfGitUpdateAvailable(Boolean(sg.repo.updateAvailable));
+        setSelfGitBehind(sg.repo.behind || 0);
+      }
+      setVersionsCheckedOnce(true);
     } catch {
       // ignore
     }
@@ -355,14 +378,35 @@ export default function App() {
   const currentTabMeta =
     COMPLEX_TABS.find((t) => t.id === activeTab) || COMPLEX_TABS[0];
 
+  const systemAlertsTotal = (selfGitUpdateAvailable ? 1 : 0) + (pendingUpdatesCount > 0 ? 1 : 0);
+  const totalUpdatesAvailable =
+    dockerUpdatesCount + pm2UpdatesCount + (selfGitUpdateAvailable ? 1 : 0) + (pendingUpdatesCount > 0 ? 1 : 0);
+
+  const versionSummaryParts = [];
+  if (dockerUpdatesCount > 0) versionSummaryParts.push(`Docker ${dockerUpdatesCount}`);
+  if (pm2UpdatesCount > 0) versionSummaryParts.push(`Git PM2 ${pm2UpdatesCount}`);
+  if (selfGitUpdateAvailable) versionSummaryParts.push(`Runpier +${selfGitBehind || 1}`);
+  if (pendingUpdatesCount > 0) versionSummaryParts.push(`APT ${pendingUpdatesCount}`);
+
+  const jumpToFirstUpdateTab = () => {
+    if (dockerUpdatesCount > 0) setActiveTab('docker');
+    else if (pm2UpdatesCount > 0) setActiveTab('pm2');
+    else setActiveTab('system');
+  };
+
   const sidebarBadges = {
     apps: apps.length || null,
     docker: dockerRunningCount,
     pm2: pm2OnlineCount,
     proxies: tailscale?.serve?.length || null,
     users: usersCount,
-    system: pendingUpdatesCount > 0 ? pendingUpdatesCount : null,
-    systemAlert: pendingUpdatesCount > 0 || hasSecurityUpdates,
+    system: null,
+  };
+
+  const sidebarAlerts = {
+    docker: dockerUpdatesCount,
+    pm2: pm2UpdatesCount,
+    system: systemAlertsTotal > 0 ? pendingUpdatesCount + (selfGitUpdateAvailable ? 1 : 0) : 0,
   };
 
   return (
@@ -432,6 +476,29 @@ export default function App() {
 
               {isAdmin ? (
                 <>
+                  {versionsCheckedOnce && totalUpdatesAvailable > 0 && (
+                    <button
+                      type="button"
+                      className="small round"
+                      onClick={() => {
+                        jumpToFirstUpdateTab();
+                        setViewMode('complex');
+                      }}
+                      title={`Mises à jour disponibles : ${versionSummaryParts.join(' · ')}`}
+                      style={{
+                        margin: 0,
+                        height: '2.05rem',
+                        padding: '0 0.75rem',
+                        background: '#f59e0b',
+                        color: '#111827',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <ArrowUpCircle size={14} />
+                      <span>{versionSummaryParts.join(' · ')}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="small round transparent"
@@ -455,13 +522,13 @@ export default function App() {
                   >
                     <SlidersHorizontal size={14} />
                     <span>Complet</span>
-                    {(unignoredCount > 0 || pendingUpdatesCount > 0) && (
+                    {(unignoredCount > 0 || totalUpdatesAvailable > 0 || hasSecurityUpdates) && (
                       <span
                         style={{
                           width: 7,
                           height: 7,
                           borderRadius: 99,
-                          background: 'var(--primary)',
+                          background: totalUpdatesAvailable > 0 ? '#f59e0b' : 'var(--primary)',
                         }}
                       />
                     )}
@@ -571,6 +638,7 @@ export default function App() {
               hostname={tailscale?.self?.dnsName || system?.hostname || 'rpi4'}
               username={username}
               badges={sidebarBadges}
+              alerts={sidebarAlerts}
               onSwitchSimple={() => setViewMode('simple')}
               onLogout={handleLogout}
             />
@@ -608,6 +676,47 @@ export default function App() {
 
                 {/* Right Banner Controls */}
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  {/* At-a-Glance Global Git / Docker / APT Version Pill */}
+                  {versionsCheckedOnce && (
+                    totalUpdatesAvailable > 0 ? (
+                      <button
+                        type="button"
+                        className="chip small round"
+                        onClick={jumpToFirstUpdateTab}
+                        title="Cliquez pour ouvrir l’onglet ayant une nouvelle version disponible"
+                        style={{
+                          margin: 0,
+                          height: '2.05rem',
+                          fontWeight: 700,
+                          background: '#f59e0b',
+                          color: '#111827',
+                          border: 'none',
+                        }}
+                      >
+                        <ArrowUpCircle size={14} />
+                        <span>Màj : {versionSummaryParts.join(' · ')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="chip small round"
+                        onClick={() => setActiveTab('system')}
+                        title="Dépôts Git, images Docker et paquets système vérifiés"
+                        style={{
+                          margin: 0,
+                          height: '2.05rem',
+                          fontWeight: 600,
+                          background: 'color-mix(in srgb, #22c55e 16%, transparent)',
+                          color: '#22c55e',
+                          border: '1px solid color-mix(in srgb, #22c55e 36%, transparent)',
+                        }}
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>Git & Docker à jour</span>
+                      </button>
+                    )
+                  )}
+
                   {system && (
                     <span className="chip small round tabular-nums" style={{ margin: 0, height: '2.05rem' }}>
                       <Cpu size={13} />
@@ -774,11 +883,27 @@ export default function App() {
               )}
 
               {activeTab === 'docker' && (
-                <DockerTab onCountChange={(cnt) => setDockerRunningCount(cnt)} />
+                <DockerTab
+                  suggestedNextPort={suggestedNextPort}
+                  onCountChange={(cnt) => setDockerRunningCount(cnt)}
+                  onUpdatesChange={(cnt) => setDockerUpdatesCount(cnt)}
+                  onAppRegistered={() => {
+                    fetchDashboardData();
+                    fetchDiscovery();
+                  }}
+                />
               )}
 
               {activeTab === 'pm2' && (
-                <Pm2Tab onCountChange={(cnt) => setPm2OnlineCount(cnt)} />
+                <Pm2Tab
+                  suggestedNextPort={suggestedNextPort}
+                  onCountChange={(cnt) => setPm2OnlineCount(cnt)}
+                  onUpdatesChange={(cnt) => setPm2UpdatesCount(cnt)}
+                  onAppRegistered={() => {
+                    fetchDashboardData();
+                    fetchDiscovery();
+                  }}
+                />
               )}
 
               {activeTab === 'proxies' && (
@@ -804,6 +929,10 @@ export default function App() {
                   onUpdatesCountChange={(cnt, hasSec) => {
                     setPendingUpdatesCount(cnt);
                     setHasSecurityUpdates(hasSec);
+                  }}
+                  onSelfGitChange={(avail, behind) => {
+                    setSelfGitUpdateAvailable(avail);
+                    setSelfGitBehind(behind || 0);
                   }}
                 />
               )}

@@ -28,13 +28,13 @@ export const COMPLEX_TABS = [
   {
     id: 'docker',
     label: 'Docker',
-    subtitle: 'État, redémarrage, arrêt et journaux des conteneurs',
+    subtitle: 'Digests distants, déploiement Docker Compose, édition .env & logs',
     icon: Container,
   },
   {
     id: 'pm2',
     label: 'PM2',
-    subtitle: 'Supervision et actions sur les services Node.js',
+    subtitle: 'Suivi Git, ajout d’applications Node/SPA/Python & variables .env',
     icon: Cpu,
   },
   {
@@ -52,7 +52,7 @@ export const COMPLEX_TABS = [
   {
     id: 'system',
     label: 'Système & Sécurité',
-    subtitle: 'Mises à jour APT du RPi 4, audit de sécurité et sessions actives',
+    subtitle: 'Version Git Runpier, mises à jour APT du RPi 4 et audit de sécurité',
     icon: ShieldCheck,
   },
 ];
@@ -65,6 +65,7 @@ export default function Sidebar({
   hostname,
   username,
   badges = {},
+  alerts = {},
   onSwitchSimple,
   onLogout,
 }) {
@@ -118,6 +119,7 @@ export default function Sidebar({
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             const badgeVal = badges[tab.id];
+            const alertCount = alerts[tab.id] || 0;
 
             return (
               <button
@@ -142,27 +144,40 @@ export default function Sidebar({
                   </span>
                 </span>
 
-                {badgeVal !== undefined && badgeVal !== null && badgeVal !== 0 && (
-                  <span
-                    className="mono tabular-nums"
-                    style={{
-                      padding: '0.1rem 0.45rem',
-                      borderRadius: 99,
-                      fontSize: '0.7rem',
-                      fontWeight: 700,
-                      background:
-                        tab.id === 'system' && badges.systemAlert
-                          ? 'var(--error-container)'
-                          : 'color-mix(in srgb, var(--on-surface) 12%, transparent)',
-                      color:
-                        tab.id === 'system' && badges.systemAlert
-                          ? 'var(--on-error-container)'
-                          : 'inherit',
-                    }}
-                  >
-                    {badgeVal}
-                  </span>
-                )}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+                  {alertCount > 0 && (
+                    <span
+                      className="mono tabular-nums"
+                      title={`${alertCount} mise(s) à jour disponible(s)`}
+                      style={{
+                        padding: '0.1rem 0.42rem',
+                        borderRadius: 99,
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        background: '#f59e0b',
+                        color: '#111827',
+                      }}
+                    >
+                      ↑{alertCount}
+                    </span>
+                  )}
+
+                  {badgeVal !== undefined && badgeVal !== null && badgeVal !== 0 && (
+                    <span
+                      className="mono tabular-nums"
+                      style={{
+                        padding: '0.1rem 0.45rem',
+                        borderRadius: 99,
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        background: 'color-mix(in srgb, var(--on-surface) 12%, transparent)',
+                        color: 'inherit',
+                      }}
+                    >
+                      {badgeVal}
+                    </span>
+                  )}
+                </span>
               </button>
             );
           })}
