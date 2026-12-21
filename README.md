@@ -21,14 +21,14 @@ Portail et centre de contrôle sécurisé **100 % HTTPS** pour **Raspberry Pi 4*
 ## Développement local
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 ## Production (derrière Tailscale Serve HTTPS)
 
 ```bash
-npm install
-npm run build
-HOST=127.0.0.1 PORT=3080 npm start
+pnpm install
+pnpm build
+HOST=127.0.0.1 PORT=3080 pnpm start
 ```

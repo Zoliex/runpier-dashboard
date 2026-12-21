@@ -188,10 +188,10 @@ export function startSelfRepoUpdate() {
         return;
       }
 
-      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-      appendSelfLog('[Runpier] Mise à jour des dépendances & compilation Vite...');
-      await spawnStep(npmBin, ['install'], rootDir);
-      const buildCode = await spawnStep(npmBin, ['run', 'build'], rootDir);
+      const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+      appendSelfLog('[Runpier] Mise à jour des dépendances & compilation Vite (pnpm)...');
+      await spawnStep(pnpmBin, ['install'], rootDir);
+      const buildCode = await spawnStep(pnpmBin, ['run', 'build'], rootDir);
       if (buildCode !== 0) {
         selfUpdateJob.state = 'failed';
         selfUpdateJob.exitCode = buildCode;

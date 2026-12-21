@@ -899,7 +899,7 @@ export default function Pm2Tab({
                     onClick={() => setLaunchMode('npm-start')}
                     style={{ margin: 0 }}
                   >
-                    App Node (npm / pnpm start)
+                    App Node (pnpm start)
                   </button>
                   <button
                     type="button"
@@ -923,7 +923,7 @@ export default function Pm2Tab({
               {launchMode === 'static-serve' && (
                 <div>
                   <label style={{ display: 'block', fontSize: '0.75rem', opacity: 0.78, marginBottom: 4 }}>
-                    Sous-dossier statique à servir (compilé via npm run build)
+                    Sous-dossier statique à servir (compilé via pnpm run build)
                   </label>
                   <div className="field border round small" style={{ margin: 0 }}>
                     <input

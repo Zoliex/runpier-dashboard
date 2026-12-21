@@ -504,19 +504,16 @@ export async function startCreatePm2AppJob({
       // Detect Node project & package manager
       let hasPkgJson = false;
       let hasBuildScript = false;
-      let usesPnpm = false;
       try {
         const pkgRaw = await fs.readFile(path.join(projectDir, 'package.json'), 'utf8');
         const pkg = JSON.parse(pkgRaw);
         hasPkgJson = true;
         hasBuildScript = Boolean(pkg?.scripts?.build);
-        await fs.access(path.join(projectDir, 'pnpm-lock.yaml'));
-        usesPnpm = true;
       } catch {
-        // non-Node or npm project
+        // non-Node project
       }
 
-      const pkgMgr = usesPnpm ? 'pnpm' : process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      const pkgMgr = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 
       if (hasPkgJson && (sourceType === 'git' || launchMode !== 'script')) {
         appendPm2JobLog(`[Runpier] Installation des dépendances (${pkgMgr} install)...`);
@@ -552,7 +549,7 @@ export async function startCreatePm2AppJob({
           ? ['start', scriptPath, '--name', cleanName, '--interpreter', 'python3']
           : ['start', scriptPath, '--name', cleanName];
       } else {
-        startArgs = ['start', usesPnpm ? 'pnpm' : 'npm', '--name', cleanName, '--', 'start'];
+        startArgs = ['start', 'pnpm', '--name', cleanName, '--', 'start'];
       }
 
       appendPm2JobLog(`[Runpier] Démarrage dans PM2 (${startArgs.join(' ')})...`);
@@ -613,19 +610,16 @@ export async function startPm2GitUpdateJob(pmId) {
       }
 
       let hasBuildScript = false;
-      let usesPnpm = false;
       try {
         const pkgRaw = await fs.readFile(path.join(target.projectDir, 'package.json'), 'utf8');
         const pkg = JSON.parse(pkgRaw);
         hasBuildScript = Boolean(pkg?.scripts?.build);
-        await fs.access(path.join(target.projectDir, 'pnpm-lock.yaml'));
-        usesPnpm = true;
       } catch {
         // ignore
       }
 
       if (hasBuildScript) {
-        const pkgMgr = usesPnpm ? 'pnpm' : process.platform === 'win32' ? 'npm.cmd' : 'npm';
+        const pkgMgr = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
         appendPm2JobLog(`[Runpier] Installation & compilation (${pkgMgr} run build)...`);
         await spawnStep(pkgMgr, ['install'], target.projectDir);
         const buildCode = await spawnStep(pkgMgr, ['run', 'build'], target.projectDir);
