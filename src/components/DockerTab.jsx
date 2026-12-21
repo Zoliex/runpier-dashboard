@@ -18,6 +18,7 @@ import {
   Layers,
   GitBranch,
   Lock,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../utils/api.js';
 import LogsModal from './LogsModal.jsx';
@@ -141,6 +142,51 @@ export default function DockerTab({
   const [regHttpsPort, setRegHttpsPort] = useState(String(suggestedNextPort || 3700));
   const [regCategory, setRegCategory] = useState('Conteneurs');
   const [creatingStack, setCreatingStack] = useState(false);
+
+  // Delete Stack / Container Modal
+  const [deleteModal, setDeleteModal] = useState({
+    open: false,
+    kind: 'stack', // 'stack' | 'container'
+    target: null,
+    deleteFiles: false,
+    deleting: false,
+  });
+
+  const handleConfirmDelete = async () => {
+    if (!deleteModal.target) return;
+    setActionError('');
+    setSuccessMsg('');
+    setDeleteModal((p) => ({ ...p, deleting: true }));
+    try {
+      let res;
+      if (deleteModal.kind === 'stack') {
+        res = await apiFetch(
+          `/api/docker/stacks/${encodeURIComponent(deleteModal.target.project)}`,
+          {
+            method: 'DELETE',
+            body: { deleteFiles: deleteModal.deleteFiles },
+          }
+        );
+        setSuccessMsg(
+          deleteModal.deleteFiles
+            ? `Stack "${deleteModal.target.project}" arrêtée et dossier supprimé du disque.`
+            : `Stack "${deleteModal.target.project}" arrêtée et démontée (docker compose down).`
+        );
+      } else {
+        res = await apiFetch(
+          `/api/docker/containers/${encodeURIComponent(deleteModal.target.id)}`,
+          { method: 'DELETE' }
+        );
+        setSuccessMsg(`Conteneur "${deleteModal.target.name}" supprimé.`);
+      }
+      setData(res);
+      syncParentCounts(res);
+      setDeleteModal({ open: false, kind: 'stack', target: null, deleteFiles: false, deleting: false });
+    } catch (err) {
+      setActionError(err.message || 'Échec de la suppression Docker.');
+      setDeleteModal((p) => ({ ...p, deleting: false }));
+    }
+  };
 
   const syncParentCounts = useCallback(
     (res) => {
@@ -745,6 +791,26 @@ export default function DockerTab({
                           <Download size={14} />
                           <span>{hasUpdate ? 'Mettre à jour la stack' : 'Pull & Redéployer'}</span>
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={jobRunning}
+                          className="small border round"
+                          title="Supprimer cette stack (et optionnellement ses fichiers)"
+                          onClick={() =>
+                            setDeleteModal({
+                              open: true,
+                              kind: 'stack',
+                              target: st,
+                              deleteFiles: false,
+                              deleting: false,
+                            })
+                          }
+                          style={{ margin: 0, color: 'var(--error)' }}
+                        >
+                          <Trash2 size={14} />
+                          <span>Supprimer</span>
+                        </button>
                       </div>
                     </article>
                   );
@@ -923,6 +989,24 @@ export default function DockerTab({
                       >
                         <FileText size={14} />
                         <span>Logs</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="circle small transparent"
+                        title="Supprimer ce conteneur (docker rm -f)"
+                        onClick={() =>
+                          setDeleteModal({
+                            open: true,
+                            kind: 'container',
+                            target: c,
+                            deleteFiles: false,
+                            deleting: false,
+                          })
+                        }
+                        style={{ margin: 0, color: 'var(--error)' }}
+                      >
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   </div>
@@ -1314,6 +1398,118 @@ export default function DockerTab({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Docker Stack / Container Modal */}
+      {deleteModal.open && deleteModal.target && (
+        <div
+          className="m3-modal-backdrop"
+          onClick={() => !deleteModal.deleting && setDeleteModal((p) => ({ ...p, open: false }))}
+        >
+          <div
+            className="m3-dialog-box"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--error-container)',
+                  color: 'var(--on-error-container)',
+                }}
+              >
+                <Trash2 size={18} />
+              </div>
+              <h6 style={{ margin: 0, fontWeight: 700 }}>
+                {deleteModal.kind === 'stack'
+                  ? `Supprimer la stack "${deleteModal.target.project}" ?`
+                  : `Supprimer le conteneur "${deleteModal.target.name}" ?`}
+              </h6>
+            </div>
+
+            <p style={{ fontSize: '0.83rem', opacity: 0.8, margin: '0 0 0.9rem', lineHeight: 1.45 }}>
+              {deleteModal.kind === 'stack'
+                ? 'Les conteneurs et réseaux de cette stack seront arrêtés et supprimés (docker compose down).'
+                : 'Le conteneur sera arrêté de force et supprimé (docker rm -f).'}
+            </p>
+
+            {deleteModal.kind === 'stack' && deleteModal.target.workingDir && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 14,
+                  marginBottom: '1rem',
+                  cursor: 'pointer',
+                  background: deleteModal.deleteFiles
+                    ? 'var(--error-container)'
+                    : 'color-mix(in srgb, var(--surface-container-high) 70%, transparent)',
+                  color: deleteModal.deleteFiles ? 'var(--on-error-container)' : 'inherit',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                    Supprimer aussi les fichiers sur le disque
+                  </div>
+                  <div
+                    className="mono"
+                    style={{
+                      fontSize: '0.7rem',
+                      opacity: 0.8,
+                      marginTop: 2,
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {deleteModal.target.workingDir}
+                  </div>
+                </div>
+                <span className="m3-switch" style={{ flexShrink: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={deleteModal.deleteFiles}
+                    onChange={(e) =>
+                      setDeleteModal((p) => ({ ...p, deleteFiles: e.target.checked }))
+                    }
+                  />
+                  <span className="m3-switch-track" />
+                </span>
+              </label>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                disabled={deleteModal.deleting}
+                className="transparent round"
+                onClick={() => setDeleteModal((p) => ({ ...p, open: false }))}
+                style={{ margin: 0 }}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deleteModal.deleting}
+                className="fill round"
+                onClick={handleConfirmDelete}
+                style={{ margin: 0, background: 'var(--error)', color: 'var(--on-error)' }}
+              >
+                {deleteModal.deleting && <Loader2 size={14} className="spin" />}
+                <span>
+                  {deleteModal.deleteFiles ? 'Supprimer stack + fichiers' : 'Supprimer'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

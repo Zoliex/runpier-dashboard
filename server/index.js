@@ -47,6 +47,8 @@ import {
   listDockerContainers,
   checkDockerImageUpdates,
   performDockerAction,
+  deleteDockerContainer,
+  deleteDockerStack,
   getDockerContainerLogs,
   readDockerStackFile,
   writeDockerStackFile,
@@ -57,6 +59,7 @@ import {
 import {
   listSanitizedPm2Processes,
   performPm2Action,
+  deletePm2Process,
   getPm2ProcessLogs,
   savePm2Dump,
   readPm2ConfigFile,
@@ -607,6 +610,23 @@ app.put('/api/docker/stacks/:project/file', async (req, res) => {
   }
 });
 
+app.delete('/api/docker/stacks/:project', async (req, res) => {
+  try {
+    const deleteFiles = Boolean(req.body?.deleteFiles ?? req.query?.deleteFiles === 'true');
+    res.json(await deleteDockerStack(req.params.project, { deleteFiles }));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/docker/containers/:id', async (req, res) => {
+  try {
+    res.json(await deleteDockerContainer(req.params.id));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.post('/api/docker/containers/:id/:action', async (req, res) => {
   try {
     const result = await performDockerAction(req.params.id, req.params.action);
@@ -741,6 +761,15 @@ app.put('/api/pm2/processes/:pmId/config', async (req, res) => {
         restart: restart !== false,
       })
     );
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/pm2/processes/:pmId', async (req, res) => {
+  try {
+    const deleteFiles = Boolean(req.body?.deleteFiles ?? req.query?.deleteFiles === 'true');
+    res.json(await deletePm2Process(req.params.pmId, { deleteFiles }));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

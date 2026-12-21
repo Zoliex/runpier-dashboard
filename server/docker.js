@@ -377,6 +377,52 @@ export async function performDockerAction(containerId, action) {
   return listDockerContainers();
 }
 
+async function assertSafeStackDirForDeletion(targetDir) {
+  const realHome = await fs.realpath(os.homedir());
+  const realSelf = await fs.realpath(process.cwd()).catch(() => process.cwd());
+  const realTarget = await fs.realpath(targetDir);
+  if (!realTarget.startsWith(realHome + path.sep)) {
+    throw new Error('Suppression refusée : le dossier est hors du répertoire personnel.');
+  }
+  const forbidden = new Set([
+    realHome,
+    realSelf,
+    path.join(realHome, 'docker-stacks'),
+    path.join(realHome, 'pm2-apps'),
+  ]);
+  if (forbidden.has(realTarget)) {
+    throw new Error('Suppression refusée pour ce répertoire protégé.');
+  }
+  return realTarget;
+}
+
+export async function deleteDockerContainer(containerId) {
+  const target = await resolveVerifiedContainer(containerId);
+  await runDockerCmd(['rm', '-f', target.fullId], 20000);
+  return listDockerContainers();
+}
+
+export async function deleteDockerStack(projectName, { deleteFiles = false } = {}) {
+  const stack = await resolveVerifiedStack(projectName);
+  try {
+    await runDockerCmd(
+      ['compose', '-f', stack.composeFile, 'down', '--remove-orphans'],
+      35000,
+      stack.workingDir
+    );
+  } catch (err) {
+    // If compose down fails because containers are already gone, continue if deleting files
+    if (!deleteFiles) throw err;
+  }
+
+  if (deleteFiles) {
+    const safeDir = await assertSafeStackDirForDeletion(stack.workingDir);
+    await fs.rm(safeDir, { recursive: true, force: true });
+  }
+
+  return listDockerContainers();
+}
+
 export async function getDockerContainerLogs(containerId, lines = 80) {
   const target = await resolveVerifiedContainer(containerId);
   const clamped = Math.max(10, Math.min(250, Number(lines) || 80));

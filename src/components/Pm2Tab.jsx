@@ -82,6 +82,38 @@ export default function Pm2Tab({
   const [regCategory, setRegCategory] = useState('Projets');
   const [creatingApp, setCreatingApp] = useState(false);
 
+  // Delete PM2 Process Modal
+  const [deleteModal, setDeleteModal] = useState({
+    open: false,
+    proc: null,
+    deleteFiles: false,
+    deleting: false,
+  });
+
+  const handleConfirmDelete = async () => {
+    if (!deleteModal.proc) return;
+    setActionError('');
+    setSuccessMsg('');
+    setDeleteModal((p) => ({ ...p, deleting: true }));
+    try {
+      const res = await apiFetch(`/api/pm2/processes/${deleteModal.proc.pmId}`, {
+        method: 'DELETE',
+        body: { deleteFiles: deleteModal.deleteFiles },
+      });
+      setData(res);
+      syncParentCounts(res);
+      setSuccessMsg(
+        deleteModal.deleteFiles
+          ? `Processus PM2 "${deleteModal.proc.name}" et son dossier supprimés.`
+          : `Processus PM2 "${deleteModal.proc.name}" supprimé de PM2.`
+      );
+      setDeleteModal({ open: false, proc: null, deleteFiles: false, deleting: false });
+    } catch (err) {
+      setActionError(err.message || 'Échec de la suppression PM2.');
+      setDeleteModal((p) => ({ ...p, deleting: false }));
+    }
+  };
+
   const syncParentCounts = useCallback(
     (res) => {
       if (!res) return;
@@ -760,6 +792,23 @@ export default function Pm2Tab({
                       <FileText size={14} />
                       <span>Logs</span>
                     </button>
+
+                    <button
+                      type="button"
+                      className="circle small transparent"
+                      title="Supprimer de PM2 (et optionnellement ses fichiers)"
+                      onClick={() =>
+                        setDeleteModal({
+                          open: true,
+                          proc,
+                          deleteFiles: false,
+                          deleting: false,
+                        })
+                      }
+                      style={{ margin: 0, color: 'var(--error)' }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </div>
                 </div>
               </article>
@@ -1275,6 +1324,114 @@ export default function Pm2Tab({
               >
                 {cfgModal.saving && <Loader2 size={15} className="spin" />}
                 <span>Enregistrer & Redémarrer PM2</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete PM2 Process Confirmation Modal */}
+      {deleteModal.open && deleteModal.proc && (
+        <div
+          className="m3-modal-backdrop"
+          onClick={() => !deleteModal.deleting && setDeleteModal((p) => ({ ...p, open: false }))}
+        >
+          <div
+            className="m3-dialog-box"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <div
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--error-container)',
+                  color: 'var(--on-error-container)',
+                }}
+              >
+                <Trash2 size={18} />
+              </div>
+              <h6 style={{ margin: 0, fontWeight: 700 }}>
+                Supprimer "{deleteModal.proc.name}" de PM2 ?
+              </h6>
+            </div>
+
+            <p style={{ fontSize: '0.83rem', opacity: 0.8, margin: '0 0 0.9rem', lineHeight: 1.45 }}>
+              Le processus #{deleteModal.proc.pmId} sera arrêté et retiré de PM2 (avec `pm2 save`).
+            </p>
+
+            {deleteModal.proc.projectDir && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 14,
+                  marginBottom: '1rem',
+                  cursor: 'pointer',
+                  background: deleteModal.deleteFiles
+                    ? 'var(--error-container)'
+                    : 'color-mix(in srgb, var(--surface-container-high) 70%, transparent)',
+                  color: deleteModal.deleteFiles ? 'var(--on-error-container)' : 'inherit',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                    Supprimer aussi le dossier du projet
+                  </div>
+                  <div
+                    className="mono"
+                    style={{
+                      fontSize: '0.7rem',
+                      opacity: 0.8,
+                      marginTop: 2,
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {deleteModal.proc.projectDir}
+                  </div>
+                </div>
+                <span className="m3-switch" style={{ flexShrink: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={deleteModal.deleteFiles}
+                    onChange={(e) =>
+                      setDeleteModal((p) => ({ ...p, deleteFiles: e.target.checked }))
+                    }
+                  />
+                  <span className="m3-switch-track" />
+                </span>
+              </label>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                disabled={deleteModal.deleting}
+                className="transparent round"
+                onClick={() => setDeleteModal((p) => ({ ...p, open: false }))}
+                style={{ margin: 0 }}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deleteModal.deleting}
+                className="fill round"
+                onClick={handleConfirmDelete}
+                style={{ margin: 0, background: 'var(--error)', color: 'var(--on-error)' }}
+              >
+                {deleteModal.deleting && <Loader2 size={14} className="spin" />}
+                <span>
+                  {deleteModal.deleteFiles ? 'Supprimer PM2 + fichiers' : 'Supprimer'}
+                </span>
               </button>
             </div>
           </div>

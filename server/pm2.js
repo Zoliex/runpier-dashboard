@@ -276,6 +276,42 @@ export async function savePm2Dump() {
   return { saved: true };
 }
 
+async function assertSafePm2DirForDeletion(targetDir) {
+  const realHome = await fs.realpath(os.homedir());
+  const realSelf = await fs.realpath(process.cwd()).catch(() => process.cwd());
+  const realTarget = await fs.realpath(targetDir);
+  if (!realTarget.startsWith(realHome + path.sep)) {
+    throw new Error('Suppression refusée : le dossier est hors du répertoire personnel.');
+  }
+  const forbidden = new Set([
+    realHome,
+    realSelf,
+    path.join(realHome, 'docker-stacks'),
+    path.join(realHome, 'pm2-apps'),
+  ]);
+  if (forbidden.has(realTarget)) {
+    throw new Error('Suppression refusée pour ce répertoire protégé.');
+  }
+  return realTarget;
+}
+
+export async function deletePm2Process(pmId, { deleteFiles = false } = {}) {
+  const target = await resolveVerifiedPm2Process(pmId);
+  let safeDir = null;
+  if (deleteFiles && target.projectDir) {
+    safeDir = await assertSafePm2DirForDeletion(target.projectDir);
+  }
+
+  await runPm2Cmd(['delete', String(target.pmId)], 25000);
+  await runPm2Cmd(['save'], 12000).catch(() => {});
+
+  if (deleteFiles && safeDir) {
+    await fs.rm(safeDir, { recursive: true, force: true });
+  }
+
+  return listSanitizedPm2Processes();
+}
+
 export async function readPm2ConfigFile(pmId, fileName = '.env') {
   const target = await resolveVerifiedPm2Process(pmId);
   const cleanFile = String(fileName || '.env').trim();
